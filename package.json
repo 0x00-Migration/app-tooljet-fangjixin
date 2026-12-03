@@ -1,14 +1,26 @@
 {
-  "name": "my-app",
+  "name": "tooljet-for-dopame",
+  "version": "4.0.9",
   "private": true,
   "type": "module",
+  "license": "AGPL-3.0-only",
   "scripts": {
+    "prepare:tooljet": "python3 scripts/prepare-tooljet.py",
+    "prepare:native": "python3 scripts/prepare-native.py",
+    "prepare:runtime": "python3 scripts/prepare-runtime.py",
     "dev": "acdev dev",
+    "check": "acdev check --platform linux",
     "build": "acdev build",
-    "check": "acdev check"
+    "test": "node --test tests/*.test.mjs",
+    "postinstall": "python3 scripts/prepare-runtime.py --install"
   },
   "devDependencies": {
-    "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz"
+    "@acde/api": "file:./.acde-sdk",
+    "playwright-core": "1.65.2"
+  },
+  "dependencies": {
+    "pg": "8.16.3",
+    "tar": "7.5.11"
   },
   "packageManager": "bun@1.4.5"
 }

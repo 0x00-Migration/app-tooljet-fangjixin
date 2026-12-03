@@ -1,0 +1,72 @@
+{
+  "upstream": "1e72a29cc98fde832628eb7a69ef297d69078372",
+  "tag": "v4.0.9-lts",
+  "repository": "tooljet/tooljet-ce",
+  "manifest": "sha256:72355082d9d78aae4c120c4f7669da0ecf89d86aff4b6aef2039548463befa9b",
+  "layers": [
+    {
+      "source": "/app/package.json",
+      "digest": "sha256:0ab08e74a861f531878bf711a0feaf4b3a0abeeaa00b07bf6fee5b452f59a976"
+    },
+    {
+      "source": "/app/plugins/dist",
+      "digest": "sha256:bd37ae923fefc0cf793facb1888d6ecab25b029f65afc1dec3cac813157d5dc2"
+    },
+    {
+      "source": "/app/plugins/client.js",
+      "digest": "sha256:ef3ce6ed8b1e2cd906135bea33b9f8e196f4f704ef4810b61d07f8f98f496204"
+    },
+    {
+      "source": "/app/plugins/node_modules",
+      "digest": "sha256:d89d140b3f39b44b91f20376141eabaf33dfbad91ed93ad973a0db70c1c5c8e5"
+    },
+    {
+      "source": "/app/plugins/packages/common",
+      "digest": "sha256:2aa98093e40e564b1e10e94f39d7f17d97915cd0a0cde2615ae015c94321510a"
+    },
+    {
+      "source": "/app/plugins/package.json",
+      "digest": "sha256:fba747272e28c4be422e8ac3e9a647ea0cd23334f2d7226dcb1817ccccc44f3f"
+    },
+    {
+      "source": "/app/frontend/build",
+      "digest": "sha256:88475a539a9701872b7cca891f930a565ad87ce7823d821a62c18c435c2df62c"
+    },
+    {
+      "source": "/app/packages/widget-definitions",
+      "digest": "sha256:9f2b49fb01a7d33e39297a5502f2a731d01e14fbde62acba1dc4188d1f254b31"
+    },
+    {
+      "source": "/app/server/package.json",
+      "digest": "sha256:a953c859c06b51e5d13cc0e1c66b78e2e15165653487b8ffbffec043fd51fb0e"
+    },
+    {
+      "source": "/app/server/.version",
+      "digest": "sha256:7e0c829993a99bea81e29da775aad39c496389d3f0f6581c6ce849c360d4d6f7"
+    },
+    {
+      "source": "/app/server/node_modules",
+      "digest": "sha256:3dda5ac2229620f494c099cfbd3044c932f4820c4ebdb2e0b301ac1f798ddf43"
+    },
+    {
+      "source": "/app/server/templates",
+      "digest": "sha256:28f34ab43c9e47e93210efb29272338babf964ef05b6693c2545b09235af0ef6"
+    },
+    {
+      "source": "/app/server/scripts",
+      "digest": "sha256:739867efddd5faba3f6c2a41d15a03f071b423e0bbf2c4cb57eb1ae8a720f264"
+    },
+    {
+      "source": "/app/server/dist",
+      "digest": "sha256:a7a84d47476b64d3c7c753f49ac104336bf73383ba865d09b0e840f9ffe5f2ee"
+    },
+    {
+      "source": "/app/server/builtin-packs",
+      "digest": "sha256:9b6df059ba83f5c4cc57ff948bc7058ab30fe872fbf737bb04c7af43cc86f3bd"
+    },
+    {
+      "source": "/app/node_modules",
+      "digest": "sha256:3628ebcbc9f9740498bc09c7fb68058b6d638244fd6cfa6c62f1487ff70d86d3"
+    }
+  ]
+}
