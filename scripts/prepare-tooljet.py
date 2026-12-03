@@ -15,7 +15,7 @@ from artifacts import CACHE, ROOT, checksum, fetch
 
 LOCK = json.loads((ROOT / "scripts/tooljet-image.lock.json").read_text())
 sys.path.insert(0, str(ROOT / "patches"))
-from ce_runtime import PATCHES, plugin_registry
+from ce_runtime import PATCHES, absolute_page_assets, plugin_registry
 
 OUTPUT = ROOT / "runtime"
 FRONT = "frontend/build/"
@@ -107,6 +107,8 @@ def assemble(output):
                             if content.count(before) != 1:
                                 raise ValueError("Unexpected upstream content in " + name)
                             content = content.replace(before, after)
+                        if name == FRONT + "index.html":
+                            content = absolute_page_assets(content)
                         add_file(package, info, content.encode())
                     elif name == "server/.version":
                         content = data.read()

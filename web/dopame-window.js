@@ -15,7 +15,10 @@
       nativeOpen = apps.open
       frame.window.on('request', request => {
         const path = request.kind === 'open-published' && published(request.path)
-        if (path) location.replace(path)
+        if (path && path !== location.pathname + location.search + location.hash) {
+          history.replaceState(null, '', path)
+          window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
+        }
       })
     }).catch(() => {})
   function openPath(path) {

@@ -36,7 +36,18 @@ PATCHES = {
     "frontend/build/index.html": [
         ("<head>", '<head><script defer src="/dopame-window.js"></script>'),
     ],
+    "frontend/build/runtime.81ede8ad.js": [
+        ('__webpack_require__.p=""', '__webpack_require__.p="/"'),
+    ],
 }
+
+
+def absolute_page_assets(html):
+    # Dopame resolves dynamic chunks and styles against the current app route.
+    # Resolve release asset paths at the application root, including on a fresh deep link.
+    return re.sub(r'\b(src|href)="(?!/|[a-z]+:|#)([^"]+)"', r'\1="/\2"', html)
+
+
 def plugin_registry(content):
     # The upstream index eagerly loads all 49 drivers just to import QueryError.
     # Leave optional drivers unloaded until an actual query selects one.

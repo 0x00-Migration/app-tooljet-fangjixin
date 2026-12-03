@@ -9,6 +9,7 @@
   "backend": {
     "entry": "server.ts",
     "port": 3000,
+    "lifetime": "app",
     "files": ["runtime/tooljet.tar.gz", "runtime/tooljet.sha256", "runtime/native.tar.gz", "runtime/native.sha256", "LICENSE", "licenses"]
   },
   "multiple": true,

@@ -1,5 +1,6 @@
 """Check the distributable itself, after acdev has copied backend.files."""
 import json
+from html.parser import HTMLParser
 from pathlib import Path
 import sys
 import tarfile
@@ -7,10 +8,18 @@ import tarfile
 from artifacts import ROOT, checksum
 
 
+class AssetLinks(HTMLParser):
+    def handle_starttag(self, tag, attrs):
+        key = {"script": "src", "link": "href"}.get(tag)
+        url = dict(attrs).get(key)
+        if url and not url.startswith(("/", "data:", "https://", "http://")):
+            raise ValueError("Deep ToolJet routes cannot resolve relative asset " + url)
+
+
 def verify(package):
     config = json.loads((package / "package.json").read_text())
     app = next(app for app in config["acde"]["apps"] if app["id"] == "tooljet")
-    if not app.get("multiple") or app["backend"]["port"] != 3000:
+    if not app.get("multiple") or app["backend"]["port"] != 3000 or app["backend"].get("lifetime") != "app":
         raise ValueError("Invalid ToolJet backend or window configuration")
     for name in ("tooljet", "native"):
         directory = package / "backend/runtime"
@@ -28,6 +37,20 @@ def verify(package):
                 binaries.discard(item.name.removeprefix("./"))
     if binaries:
         raise ValueError("Missing executable in native archive: " + ", ".join(sorted(binaries)))
+    checked = set()
+    with tarfile.open(package / "backend/runtime/tooljet.tar.gz", "r|gz") as release:
+        for item in release:
+            if item.name == "frontend/build/index.html":
+                AssetLinks().feed(release.extractfile(item).read().decode())
+                checked.add("HTML")
+            if item.name.startswith("frontend/build/runtime.") and item.name.endswith(".js"):
+                if b'__webpack_require__.p="/"' not in release.extractfile(item).read():
+                    raise ValueError("Deep ToolJet routes cannot resolve asynchronous editor chunks")
+                checked.add("webpack")
+            if len(checked) == 2:
+                break
+    if len(checked) != 2:
+        raise ValueError("Missing frontend HTML or webpack runtime")
     print("Verified ToolJet, its three native services and the window bridge in", package)
 
 
