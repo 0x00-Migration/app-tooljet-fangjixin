@@ -53,7 +53,9 @@ acdev dev --desktop ../tooljet-test-desktop
 
 2026 年 12 月 4 日在 Linux 上用 Chromium 实测。通过界面创建了管理员、工作区和数据库表，拖入两个组件，通过 ToolJet 自身的 API 绑定查询和事件并发布。预览表单和单独打开的发布页面各写入一行。刷新原数据库窗口后，两条记录的 ID 分别为 1 和 2。 [发布页面](verification/browser-published.png) · [数据库记录](verification/browser-database.png)
 
-在 Dopame 桌面的空白应用中，从 Rocket 2.0 面板拖入 Form 和 Data Table，ToolJet 服务端读回了 `form1` 和 `datatable1`。重启应用后，从工作区重新打开编辑器，两个组件都在画布上。 [桌面编辑器](verification/dopame-editor.png)
+在空数据目录运行桌面端到端用例，完成管理员注册、工作区创建和登录，从 Rocket 2.0 面板拖入 Form 和 Data Table，ToolJet 服务端读回了 `form1` 和 `datatable1`。另一次桌面复验中，重启应用并从工作区重新打开编辑器，两个组件都在画布上。 [桌面用例](e2e/workspace.e2e.ts) · [桌面编辑器](verification/dopame-editor.png)
+
+在 Dopame 的原版 **Database** 界面另建 `dopame_desktop_notes`，添加 `varchar` 类型的 `message` 列。通过 **Add new data** 写入 `native-database-form`，表格中 ID 为 1 的 `message` 单元格读回了相同的文本。
 
 双窗口复验使用 acdev 1.2.3 的 Linux 桌面会话。先正常关停 Chromium 测试使用的 ToolJet 服务，把数据复制到独立的测试目录，再从桌面打开 ToolJet。工作区原窗口保持打开，从首页按钮打开发布版，在第二个 ToolJet 窗口提交表单。两次独立启动分别写入 ID 为 3 和 4 的记录。最终发行包的发布页和原窗口的内置数据库都显示了 ID 为 4 的 `dopame-window-mx7vvl3t`。 [桌面发布窗口](verification/dopame-published.png) · [原窗口的数据库](verification/dopame-database.png)
 
