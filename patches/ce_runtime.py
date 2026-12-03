@@ -1,6 +1,13 @@
 """Changes applied to the pinned Community Edition runtime before packaging."""
 import re
 
+UPSTREAM_LOGO_ERROR = 'onError:function onError(o){o.currentTarget.onerror=null,o.currentTarget.src="assets/images/logo-fallback.svg"}'
+ROOT_LOGO_ERROR = '''onError:function onError(event) {
+    const image = event.currentTarget;
+    const fallback = "/assets/images/logo-fallback.svg";
+    if (image.getAttribute("src") !== fallback) image.src = fallback;
+}'''
+
 PATCHES = {
     # Seed only an untouched sample database, under the upstream transaction lock.
     # A restart or upgrade must preserve edits, including intentionally empty tables.
@@ -23,6 +30,13 @@ PATCHES = {
     "server/dist/src/main.js": [
         ("app.listen(port, listen_addr,", "app.listen(process.env.TOOLJET_HTTP_SOCKET,"),
     ],
+    # Organization also imports the credit history entity. Export the shared enum
+    # before entering this cycle so TypeORM sees every value in either load order.
+    "server/dist/src/entities/organizations_ai_feature.entity.js": [
+        ('const organization_entity_1 = require("./organization.entity");\n', ''),
+        ('let OrganizationsAiFeature = class',
+         'const organization_entity_1 = require("./organization.entity");\nlet OrganizationsAiFeature = class'),
+    ],
     "server/dist/src/modules/app/loader.js": [
         ("host: process.env.REDIS_HOST || 'localhost',", "path: process.env.TOOLJET_REDIS_SOCKET,"),
     ],
@@ -38,6 +52,27 @@ PATCHES = {
     ],
     "frontend/build/runtime.81ede8ad.js": [
         ('__webpack_require__.p=""', '__webpack_require__.p="/"'),
+    ],
+    # AppCanvas/appCanvasUtils.js normally measures the painted drag preview.
+    # Dopame can dispatch a complete drop between frames, before that preview exists.
+    # Its drop event uses the same viewport coordinates as the upstream frozen rectangle.
+    "frontend/build/main.49dec6af.js": [
+        ("var addNewWidgetToTheEditor=function", """let dopameCanvasDrop;
+        document.addEventListener('dragstart', () => { dopameCanvasDrop = null; }, true);
+        document.addEventListener('drop', event => {
+          dopameCanvasDrop = event.target.closest?.('#real-canvas')
+            ? { frozenTargetRect: { left: event.clientX, top: event.clientY } }
+            : null;
+        }, true);
+        var addNewWidgetToTheEditor=function"""),
+        ("q=u.H1.getState().getGhostDragPosition(),z=q.e",
+         "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
+    ],
+    # Both upstream logo components install React error handlers. Reassigning an
+    # unavailable fallback repeatedly can flood a restarting backend from an open window.
+    "frontend/build/2567.c490630f.chunk.js": [
+        ('alt:"App Logo",' + UPSTREAM_LOGO_ERROR, 'alt:"App Logo",' + ROOT_LOGO_ERROR),
+        ('src:ej,' + UPSTREAM_LOGO_ERROR, 'src:ej,' + ROOT_LOGO_ERROR),
     ],
 }
 
