@@ -37,20 +37,22 @@ def verify(package):
                 binaries.discard(item.name.removeprefix("./"))
     if binaries:
         raise ValueError("Missing executable in native archive: " + ", ".join(sorted(binaries)))
-    checked = set()
+    missing = {"HTML", "webpack", "logo fallback"}
     with tarfile.open(package / "backend/runtime/tooljet.tar.gz", "r|gz") as release:
         for item in release:
             if item.name == "frontend/build/index.html":
                 AssetLinks().feed(release.extractfile(item).read().decode())
-                checked.add("HTML")
+                missing.discard("HTML")
             if item.name.startswith("frontend/build/runtime.") and item.name.endswith(".js"):
                 if b'__webpack_require__.p="/"' not in release.extractfile(item).read():
                     raise ValueError("Deep ToolJet routes cannot resolve asynchronous editor chunks")
-                checked.add("webpack")
-            if len(checked) == 2:
+                missing.discard("webpack")
+            if item.name == "frontend/build/assets/images/logo-fallback.svg" and item.isfile() and item.size:
+                missing.discard("logo fallback")
+            if not missing:
                 break
-    if len(checked) != 2:
-        raise ValueError("Missing frontend HTML or webpack runtime")
+    if missing:
+        raise ValueError("Missing frontend resources: " + ", ".join(sorted(missing)))
     print("Verified ToolJet, its three native services and the window bridge in", package)
 
 
