@@ -34,6 +34,7 @@ async function loadToolJet() {
     }
   }
 }
+let failures = 0
 async function poll() {
   try {
     const r = await fetch('/api/health', { cache: 'no-store' })
@@ -41,12 +42,14 @@ async function poll() {
     const status = await r.json()
     document.querySelector('[role=status]').textContent = status.state
     if (status.failed) return
+    failures = 0
   } catch (error) {
-    if (!document.querySelector('[role=status]')) {
-      const status = document.createElement('p')
-      status.setAttribute('role', 'status')
-      status.textContent = 'ToolJet 页面加载失败。' + String(error.message || error)
-      document.body.appendChild(status)
+    // A status element always exists, so the old "create it if missing" branch
+    // never ran and a persistent fetch failure retried forever. Show the error
+    // after a few transient retries instead.
+    if (++failures >= 3) {
+      document.querySelector('[role=status]').textContent =
+        'ToolJet 页面加载失败。' + String(error.message || error)
       return
     }
   }

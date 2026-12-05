@@ -29,6 +29,23 @@ PATCHES = {
     ],
     "server/dist/src/main.js": [
         ("app.listen(port, listen_addr,", "app.listen(process.env.TOOLJET_HTTP_SOCKET,"),
+        # ServeStaticModule answers "/" with the client, but every other route falls through
+        # to Nest's JSON 404. A reload, a deep link or a published link opened as a document
+        # therefore replaces the app with {"message":"Not Found"}. Serve the shell for
+        # document requests; API and asset paths keep their own handlers.
+        ("appLogger.log(`Starting server on ${listen_addr}:${port}...`);",
+         """app.use((req, res, next) => {
+            if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+            if (!(req.headers.accept || '').includes('text/html')) return next();
+            if (req.path.startsWith('/api') || req.path.startsWith('/assets')) return next();
+            const file = require('node:path').join(__dirname, '../../../frontend/build/index.html');
+            const fs = require('node:fs');
+            if (!fs.existsSync(file)) return next();
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(file));
+        });
+        appLogger.log(`Starting server on ${listen_addr}:${port}...`);"""),
     ],
     # Organization also imports the credit history entity. Export the shared enum
     # before entering this cycle so TypeORM sees every value in either load order.
