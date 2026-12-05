@@ -8,13 +8,15 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 
 ## 安装（用户在 Dopame OS 上的操作）
 
-面向最终用户的安装入口是 `acdev install`，包格式为 acdev 的 `.acde` 应用目录。用户**不需要**手动补依赖、改配置或敲数据库命令。
+面向最终用户的安装入口是 `acdev install`，包格式为 acdev 的 `.acde` 应用目录（自包含，约 229 MB，内含 ToolJet 后端、前端和三个原生服务）。用户**不需要**手动补依赖、改配置或敲数据库命令；**不要**把未构建的源码目录直接交给 `acdev install`，源码需要先构建成 `.acde`。
 
-1. 在 Dopame OS 中取得本发行包（`.acde` 应用目录或构建产物）。
-2. 执行 `acdev install <包路径>`。acdev 会把应用安装到 `~/.local/share/acde/packages/tooljet`。
+1. 在 Dopame OS 中取得本发行包 `tooljet.acde`。
+2. 执行 `acdev install /路径/tooljet.acde`。输出应显示 `acdev: installed tooljet-for-dopame in ~/.local/share/acde/packages/tooljet-for-dopame`。
 3. 在 Dopame 桌面的 **Apps** 启动器里点 **ToolJet** 图标。首次启动约 2～3 分钟：先解压随包文件、初始化 PostgreSQL 和 Redis，再执行上游数据库迁移，最后出现 ToolJet 的 **Sign up** 页。
 
 > 首次启动期间会显示“正在启动 PostgreSQL 和 Redis”等状态文字，属正常现象；不要重复点击启动图标。
+
+2026-12-05 在 Rancher 的全新 Dopame OS 容器里只按以上三步复验：`acdev install tooljet.acde` 输出 `installed tooljet-for-dopame`，桌面 Dock 点 **ToolJet** 后约 160 秒出现 `Set up your admin account` 页。 [截图](verification/q10/fresh-readme-install.png)
 
 包的构建和自检（仅打包者需要，用户无需执行）：
 
