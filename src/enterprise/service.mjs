@@ -64,6 +64,7 @@ export async function enterpriseService({ socket, tooljetSocket, env, secret, li
       let path = url.pathname
       if (!path.startsWith(BASE)) { send(res, 404, { error: 'Not found' }); return }
       path = path.slice(BASE.length)
+      if (path === '/health' && req.method === 'GET') { send(res, 200, { ready: true }); return }
       if (path === '' || path === '/') { send(res, 200, enterprisePage(), 'text/html'); return }
       if (path === '/app.js') { send(res, 200, enterpriseScript(), 'text/javascript'); return }
       if (path === '/app.css') { send(res, 200, enterpriseStyle(), 'text/css'); return }

@@ -6,9 +6,10 @@ export const startupPage = state => `<!doctype html><html lang="en"><head>
 <script>
 const startup = document.querySelector('main')
 const startupStatus = startup.querySelector('[role=status]')
+const path = location.pathname.replace(/^\\/app\\/tooljet(?:\\/|$)/, '/') + location.search + location.hash
+const healthPath = /^\\/dopame-ent(?:[\\/?#]|$)/.test(path) ? '/dopame-ent/health' : '/api/health'
 let mounting = false
 async function loadToolJet() {
-  const path = location.pathname.replace(/^\\/app\\/tooljet(?:\\/|$)/, '/') + location.search + location.hash
   const response = await fetch(path, { headers: { Accept: 'text/html' }, cache: 'no-store' })
   if (!response.ok) throw new Error('ToolJet page unavailable')
   const page = new DOMParser().parseFromString(await response.text(), 'text/html')
@@ -42,7 +43,7 @@ async function loadToolJet() {
 let failures = 0
 async function poll() {
   try {
-    const r = await fetch('/api/health', { cache: 'no-store' })
+    const r = await fetch(healthPath, { cache: 'no-store' })
     if (r.ok) { await loadToolJet(); return }
     const status = await r.json()
     startupStatus.textContent = status.state

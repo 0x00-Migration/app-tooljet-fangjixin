@@ -37,23 +37,24 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
   let state = '正在准备 ToolJet 社区版文件'
   let ready = false
   let enterpriseReady = false
+  let enterpriseFailed = false
   let failed = false
   let stopping = false
   let enterprise
   const group = processes(fail)
   const startup = httpServer((req, res) => {
-    if (ready && !enterpriseReady && /^\/dopame-ent(?:\/|$)/.test(req.url)) {
-      res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' })
-      return res.end(JSON.stringify({ error: 'Enterprise Console is unavailable. Restart ToolJet to retry.' }))
-    }
+    const enterpriseRoute = /^\/dopame-ent(?:[/?]|$)/.test(req.url)
+    const status = enterpriseRoute && ready
+      ? { state: enterpriseFailed ? '企业中心无法启动，请关闭并重新打开 ToolJet。' : '正在启动企业中心', failed: enterpriseFailed }
+      : { state, failed }
     const page = (req.headers.accept || '').includes('text/html')
     res.setHeader('Cache-Control', 'no-store')
     if (!page) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2', Connection: 'close' })
-      return res.end(JSON.stringify({ state, failed }))
+      return res.end(JSON.stringify(status))
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' })
-    res.end(startupPage(state))
+    res.end(startupPage(status.state))
   })
   // The compositor may half-close its request before the upstream response arrives.
   // Read the request line first so the enterprise console can share this socket.
@@ -73,7 +74,7 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
       decided = true
       client.removeListener('data', onData)
       const path = head.slice(0, end).split(' ')[1] || '/'
-      const target = path.startsWith('/dopame-ent')
+      const target = /^\/dopame-ent(?:[/?]|$)/.test(path)
         ? (enterpriseReady ? enterpriseSocket : bootSocket)
         : (ready ? service : bootSocket)
       next = connect(target)
@@ -127,6 +128,9 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
         secret: secrets.SECRET_KEY_BASE, listen, log: console.info })
       if (stopping || failed) await enterprise.close()
       else enterpriseReady = true
-    } catch (error) { console.error('[enterprise] startup failed', error) }
+    } catch (error) {
+      enterpriseFailed = true
+      console.error('[enterprise] startup failed', error)
+    }
   } catch (error) { fail(error) }
 }

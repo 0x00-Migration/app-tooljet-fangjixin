@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { startupPage } from '../src/startup-page.mjs'
+import { enterprisePage } from '../src/enterprise/ui.mjs'
 
 test('a failed ToolJet script leaves a visible startup error without remounting the page', async () => {
   const status = { textContent: 'Starting' }
@@ -61,4 +62,50 @@ test('a failed ToolJet script leaves a visible startup error without remounting 
   assert.equal(pageLoads, 1)
   assert.equal(scripts.length, 1)
   assert.equal(pending.length, 0)
+})
+
+test('reopening a deep enterprise link waits for its service and mounts the real enterprise document', async () => {
+  const status = { textContent: 'Starting' }
+  const startup = { querySelector: () => status, remove: () => { body = body.filter(node => node !== startup) } }
+  let body = [startup]
+  const routes = []
+  const scripts = []
+  const pending = []
+  const script = startupPage('Starting').match(/<script>([\s\S]+)<\/script>/)[1]
+  await runInNewContext(script, {
+    document: {
+      querySelector: () => startup,
+      documentElement: {},
+      head: { appendChild: script => { scripts.push(script.src); queueMicrotask(script.onload) } },
+      body: { replaceChildren: (...nodes) => { body = nodes } },
+      importNode: node => node,
+      createElement: () => ({}),
+    },
+    location: { pathname: '/dopame-ent/', search: '?workspace=sample', hash: '', origin: 'http://acde.local' },
+    URL,
+    setTimeout: callback => pending.push(callback),
+    fetch: async path => {
+      routes.push(path)
+      if (path === '/dopame-ent/health') {
+        return routes.length === 1 ? { ok: false, json: async () => ({ state: 'Starting enterprise' }) } : { ok: true }
+      }
+      assert.equal(path, '/dopame-ent/?workspace=sample')
+      return { ok: true, text: async () => enterprisePage() }
+    },
+    DOMParser: class {
+      parseFromString(html) {
+        return {
+          getElementById: id => html.includes('id="' + id + '"') ? { id } : null,
+          head: { querySelectorAll: () => [] },
+          documentElement: { lang: 'zh-CN' },
+          querySelectorAll: () => [{ getAttribute: () => '/dopame-ent/app.js' }],
+        }
+      }
+    },
+  })
+  assert.deepEqual(routes, ['/dopame-ent/health'])
+  assert.equal(status.textContent, 'Starting enterprise')
+  await pending.shift()()
+  assert.deepEqual(body, [{ id: 'app' }])
+  assert.deepEqual(scripts, ['http://acde.local/dopame-ent/app.js'])
 })
