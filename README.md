@@ -10,11 +10,9 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 
 本发行包是 acdev 构建的 `.acde` 应用目录，包含 ToolJet 前后端、PostgreSQL、Redis 和 PostgREST。
 
-1. 在 Dopame OS 的文件管理器中找到下载并解包后的 `tooljet.acde` 文件夹。打开文件夹可看到 `package.json`、`backend` 和 `web`。
-2. 在文件管理器中显示隐藏文件，打开个人文件夹下的 `.local/share/acde/packages`。把完整的 `tooljet.acde` 文件夹复制进去。目录尚未出现时，可用文件管理器逐级创建。
-3. 重新登录 Dopame 桌面，在 **Apps** 中选择 **ToolJet**。初次启动会解包并初始化内置数据库，页面会显示启动进度。出现 **Set up your admin account** 后，按界面创建管理员和工作区。
-
-开发机也可以用 `acdev install /路径/tooljet.acde` 安装。 [Dopame 包安装位置](https://docs.dopame.ai/zh/guide/install/#找包)
+1. 把发布包解压到要保留的位置。在解压后的应用目录内可以看到 `package.json`、`backend` 和 `web`。
+2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。当前测试镜像的「文件」无法打开用户包目录，安装需要使用终端。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
+3. 重新登录 Dopame 桌面，在 **应用**中选择 **ToolJet**。初次启动会解包并初始化内置数据库，页面显示启动进度。出现 **Set up your admin account** 后，按界面创建管理员和工作区。
 
 构建发行包时运行以下命令。
 
