@@ -40,8 +40,10 @@ PATCHES = {
             const route = req.path.replace(/\/+$/, '');
             if (!route || /^\/(api|assets|health|jobs|\.well-known)(\/|$)/i.test(route)) return next();
             if (route.slice(route.lastIndexOf('/') + 1).includes('.')) return next();
-            const file = require('node:path').join(__dirname, '../../../frontend/build/index.html');
-            res.sendFile(file, { cacheControl: false, headers: { 'Cache-Control': 'no-store' } }, error => {
+            // Express treats hidden segments of an absolute file path as dotfiles.
+            // Dopame installs under .local, so resolve the fixed document relative to its root.
+            const root = require('node:path').join(__dirname, '../../../frontend/build');
+            res.sendFile('index.html', { root, cacheControl: false, headers: { 'Cache-Control': 'no-store' } }, error => {
                 if (error) next(error);
             });
         });
@@ -95,9 +97,13 @@ PATCHES = {
         ("q=u.H1.getState().getGhostDragPosition(),z=q.e",
          "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
     ],
-    # Both upstream logo components install React error handlers. Reassigning an
-    # unavailable fallback repeatedly can flood a restarting backend from an open window.
     "frontend/build/2567.c490630f.chunk.js": [
+        # Keep the desktop window and its backend alive when onboarding creates My App.
+        ('"/apps/").concat(W),window.location.href=Y,[2]',
+         '"/apps/").concat(W),window.history.replaceState(window.history.state,"",Y),'
+         'window.dispatchEvent(new PopStateEvent("popstate")),[2]'),
+        # Both upstream logo components install React error handlers. Reassigning an
+        # unavailable fallback repeatedly can flood a restarting backend from an open window.
         ('alt:"App Logo",' + UPSTREAM_LOGO_ERROR, 'alt:"App Logo",' + ROOT_LOGO_ERROR),
         ('src:ej,' + UPSTREAM_LOGO_ERROR, 'src:ej,' + ROOT_LOGO_ERROR),
     ],
