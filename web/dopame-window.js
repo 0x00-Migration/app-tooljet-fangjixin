@@ -21,6 +21,13 @@
         }
       })
     }).catch(() => {})
+  native.then(async () => {
+    if (!nativeOpen) return
+    const [{ actions }, { installToolJetActions }] = await Promise.all([
+      import('acde:actions'), import('/tooljet-actions.mjs'),
+    ])
+    installToolJetActions(actions, nativeOpen)
+  }).catch(error => console.warn('ToolJet could not register Dopame actions', error.message))
   function openPath(path) {
     if (nativeOpen) return nativeOpen('tooljet', { kind: 'open-published', path }, { newWindow: true })
     return browserOpen(path, '_blank', 'noopener')

@@ -119,8 +119,8 @@ def assemble(output):
                         package.addfile(info, data)
         if found != REQUIRED:
             raise ValueError("Missing ToolJet files: " + str(REQUIRED - found))
-        bridge = tarfile.TarInfo(FRONT + "dopame-window.js")
-        add_file(package, bridge, (ROOT / "web/dopame-window.js").read_bytes())
+        for script in ("dopame-window.js", "tooljet-actions.mjs"):
+            add_file(package, tarfile.TarInfo(FRONT + script), (ROOT / "web" / script).read_bytes())
 
 
 if __name__ == "__main__":

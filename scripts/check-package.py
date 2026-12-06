@@ -27,7 +27,7 @@ def verify(package):
         expected = (directory / (name + ".sha256")).read_text().strip()
         if checksum(archive) != expected:
             raise ValueError(name + " archive digest mismatch")
-    for path in ("backend/server.js", "web/dopame-window.js", "backend/LICENSE"):
+    for path in ("backend/server.js", "web/dopame-window.js", "web/tooljet-actions.mjs", "backend/LICENSE"):
         if not (package / path).stat().st_size:
             raise ValueError("Empty package file: " + path)
     binaries = {"postgres/bin/postgres", "postgres/bin/initdb", "redis/redis-server", "postgrest"}

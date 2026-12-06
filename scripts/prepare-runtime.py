@@ -18,7 +18,8 @@ def run(script):
 
 def tooljet():
     source = hashlib.sha256()
-    for path in ["scripts/prepare-tooljet.py", "scripts/tooljet-image.lock.json", "patches/ce_runtime.py", "web/dopame-window.js"]:
+    for path in ["scripts/prepare-tooljet.py", "scripts/tooljet-image.lock.json", "patches/ce_runtime.py",
+                 "web/dopame-window.js", "web/tooljet-actions.mjs"]:
         source.update((ROOT / path).read_bytes())
     fingerprint = source.hexdigest()
     stamp = RUNTIME / ".source"

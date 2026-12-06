@@ -138,4 +138,14 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 ## 总管
 
-注册和工作区表单使用上游的按钮与输入框。“打开已发布应用”提供有名称的按钮、带标签的输入框和状态提示。应用声明了供自身窗口使用的 `open-published` 请求。 [配置](acde.config.jsonc)
+先在 Dopame 桌面打开 ToolJet 并登录。注册和工作区表单使用上游的按钮与输入框。“打开已发布应用”提供有名称的按钮、带标签的输入框和状态提示。
+
+| 动作 | 作用 |
+| --- | --- |
+| `workspace-status` | 查看当前登录工作区的 ID。 |
+| `inspect-app-draft` | 按应用 ID 查看当前编辑版本、页面 ID 和组件名称。应用 ID 可从编辑器地址中的 `/apps/<id>` 取得。 |
+| `add-message-form` | 在指定编辑版本和页面添加带必填 Message 字段的 Rocket 2.0 表单，并返回已保存组件 ID。在编辑器重新打开页面后可见。可在编辑器中为提交事件绑定所需查询。 |
+| `create-message-table`、`add-table-message`、`find-table-message` | 创建含 `id` 和 `message` 的内置表，按表 ID 写入消息，并按返回的行 ID 读回。也可从工作区的 **Database** 打开表查看。 |
+| `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。 |
+
+动作使用当前窗口的登录会话，请求由 ToolJet 原有的工作区权限校验处理。写入和发布受 Dopame 的动作审批约束。 [配置](acde.config.jsonc)
