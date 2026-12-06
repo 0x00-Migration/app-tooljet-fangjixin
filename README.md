@@ -11,8 +11,10 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 本发行包是 acdev 构建的 `.acde` 应用目录，包含 ToolJet 前后端、PostgreSQL、Redis 和 PostgREST。
 
 1. 把发布包解压到要保留的位置。在解压后的应用目录内可以看到 `package.json`、`backend` 和 `web`。
-2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。当前测试镜像的「文件」无法打开用户包目录，安装需要使用终端。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
-3. 重新登录 Dopame 桌面，在 **应用**中选择 **ToolJet**。初次启动会解包并初始化内置数据库，页面显示启动进度。出现 **Set up your admin account** 后，按界面创建管理员和工作区。
+2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
+3. 在桌面的 **应用**中选择 **ToolJet**。若启动器还没显示 ToolJet，重新登录 Dopame 桌面，再打开 **应用**。初次启动会解包、初始化内置数据库并执行迁移，测试虚拟机上需要几分钟。等到 **Set up your admin account** 出现后，按界面创建管理员和工作区。
+
+在测试使用的 Dopame OS `20261205T020004Z` 中，应用商店搜索 ToolJet 返回「无结果」，「文件」将 `.acde` 当作普通目录打开。本发行包当前通过上面的命令安装。
 
 构建发行包时运行以下命令。
 
@@ -31,7 +33,7 @@ python3 scripts/check-package.py
 - 让 Bun 运行原版 NestJS 服务端、TypeORM 迁移和数据源插件。编辑器和发布页面使用同一版本的 React 构建产物。构建脚本从官方 CE 镜像中读取锁定哈希的发布层，逐层校验并应用补丁。 [镜像锁定清单](scripts/tooljet-image.lock.json) · [打包脚本](scripts/prepare-tooljet.py)
 - 把 HTTP、Redis 和 PostgREST 的连接接到应用专属套接字。第一次启动时，从包内解压服务文件、创建本机密钥和数据库，再执行上游迁移。多个窗口共用同一份数据，由一个窗口持有数据库服务。关闭这个窗口时，仍打开的 ToolJet 窗口接手启动服务，期间可等服务就绪再提交。示例数据库只在首次初始化时导入。 [运行时补丁](patches/ce_runtime.py) · [服务启动](src/services.mjs) · [应用入口](server.ts)
 - 管理员与工作区初始化在本地保存。包内默认停用 ToolJet 遥测，并在初始化时跳过 ToolJet Hub 的订阅请求。 [运行时补丁](patches/ce_runtime.py)
-- **支持直接打开或刷新编辑器和发布链接。** 对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求返回 ToolJet 前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
+- **支持直接打开或刷新编辑器和发布链接。** 首次开户完成后在同一个窗口打开默认应用。对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求，从安装目录读取固定的前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
 - 把数据源驱动改为用到时加载。发行包省去需要另外授权的 IBM DB2、SAP HANA 客户端，以及 Pyodide 的可选科学计算包。核心流程使用内置的 ToolJet Database。 [驱动补丁](patches/ce_runtime.py)
 - 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。窗口共用应用级后端，编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
 - 修正两个在桌面复验中遇到的问题。Dopame 在拖动预览绘制前收到放手事件时，编辑器用该事件的位置将组件对齐到画布网格。数据库模型先导出共享枚举，再载入相互引用的实体，使全新安装能按任一加载顺序执行迁移。 [适配补丁](patches/ce_runtime.py) · [模型加载回归测试](tests/migration-entities.test.mjs)
@@ -128,6 +130,7 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 - 从版本菜单选择 **Release** 并确认后再打开发布链接。直接打开未发布的应用可能停留在 Loading。
 - 第二个窗口需要 Dopame 桌面会话。独立开发会话的 `apps.open` 会返回 `501 unsupported`。
+- 测试虚拟机偶尔没能显示系统已经启动的窗口。先从桌面的任务概览检查 ToolJet 窗口，再从应用启动器或工作区的 **打开已发布应用** 重试。
 - 重叠的画布组件可能遮挡按钮，可以在编辑器中拖动组件调整位置。
 - CE 原版的 `GET /api/custom-styles/app` 可能返回 `500 Method not implemented`；该接口用于自定义样式。
 - 系统缺少中文字体时，企业中心和用户输入的中文字可能显示为方框。

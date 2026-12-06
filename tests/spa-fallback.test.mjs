@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
@@ -16,21 +17,30 @@ const require = createRequire(import.meta.url)
 runInNewContext(patch, {
   app: { use: handler => { middleware = handler } },
   require,
-  __dirname: '/tooljet/server/dist/src',
+  __dirname: '/home/tester/.local/tooljet/server/dist/src',
 })
 
-function responseFor(path, method = 'GET', accept = 'text/html') {
+function responseFor(path, method = 'GET', accept = 'text/html', inspectFile = (file, { root }) => resolve(root ?? '/', file)) {
   let result
   middleware({ method, path, headers: { accept } }, {
-    sendFile(file) { result = file },
+    sendFile(file, options) { result = inspectFile(file, options) },
   }, error => { if (error) throw error; result = 'upstream' })
   return result
 }
 
 test('ToolJet document routes accept workspace slugs that start with an API or asset prefix', () => {
-  assert.equal(responseFor('/api-team/database'), '/tooljet/frontend/build/index.html')
-  assert.equal(responseFor('/assets-team/apps'), '/tooljet/frontend/build/index.html')
-  assert.equal(responseFor('/applications/form', 'HEAD'), '/tooljet/frontend/build/index.html')
+  assert.equal(responseFor('/api-team/database'), '/home/tester/.local/tooljet/frontend/build/index.html')
+  assert.equal(responseFor('/assets-team/apps'), '/home/tester/.local/tooljet/frontend/build/index.html')
+  assert.equal(responseFor('/applications/form', 'HEAD'), '/home/tester/.local/tooljet/frontend/build/index.html')
+})
+
+test('ToolJet serves the fixed editor document from a hidden installation directory', () => {
+  const response = responseFor('/workspace/apps/draft-id', 'GET', 'text/html', (file, options) => ({
+    file, root: options.root, dotfiles: options.dotfiles,
+  }))
+  assert.deepEqual(response, {
+    file: 'index.html', root: '/home/tester/.local/tooljet/frontend/build', dotfiles: undefined,
+  })
 })
 
 test('ToolJet leaves API, backend, and static file requests to their original handlers', () => {
