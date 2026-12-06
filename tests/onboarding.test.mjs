@@ -9,6 +9,21 @@ const release = new URL('../runtime/tooljet.tar.gz', import.meta.url)
 const metadataUtil = 'server/dist/src/modules/meta/util.service.js'
 const onboardingChunk = 'frontend/build/2567.c490630f.chunk.js'
 
+test('editor workspace menu uses the router in the current ToolJet window', async () => {
+  const { stdout } = await exec('tar', ['-xOzf', release.pathname, onboardingChunk], { maxBuffer: 20 * 1024 * 1024 })
+  const routes = [
+    ['database-option', 'database'],
+    ['data-source-option', 'data_sources'],
+    ['workspace-constants-option', 'workspace_constants'],
+  ]
+  for (const [menuItem, route] of routes) {
+    const props = stdout.match(new RegExp('et\\.createElement\\(er\\.N_,\\{([^{}]*"data-cy":"' + menuItem + '")\\}'))?.[1]
+    assert.ok(props, 'The pinned editor menu must use a Router Link for ' + menuItem)
+    assert.ok(props.includes('to:(0,eo.XC)("' + route + '")'))
+    assert.doesNotMatch(props, /target:/, menuItem + ' must keep the current Dopame window')
+  }
+})
+
 test('first workspace authorizes the new session before opening its editor without unloading', async () => {
   const { stdout } = await exec('tar', ['-xOzf', release.pathname, onboardingChunk], { maxBuffer: 20 * 1024 * 1024 })
   const onboarding = stdout.split('createNewOnboardingApp:function createNewOnboardingApp()')[1]

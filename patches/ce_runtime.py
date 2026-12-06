@@ -98,6 +98,12 @@ PATCHES = {
          "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
     ],
     "frontend/build/2567.c490630f.chunk.js": [
+        # These workspace tools are Router Links. A blank target hands them to
+        # Dopame's document navigation and can replace the running window.
+        ('target:"_blank",to:(0,eo.XC)("database"),className:"dropdown-item tj-text tj-text-xsm","data-cy":"database-option"',
+         'to:(0,eo.XC)("database"),className:"dropdown-item tj-text tj-text-xsm","data-cy":"database-option"'),
+        ('target:"_blank","data-cy":"data-source-option"', '"data-cy":"data-source-option"'),
+        ('target:"_blank","data-cy":"workspace-constants-option"', '"data-cy":"workspace-constants-option"'),
         # Reuse ToolJet's workspace authorization before navigating within the existing window.
         # The anonymous setup page still has its previous authentication status in memory.
         ('el=W(70595),es=o([en,ei,ea,el,eo]);',
