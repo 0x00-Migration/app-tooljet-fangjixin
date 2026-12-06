@@ -9,7 +9,7 @@ const release = new URL('../runtime/tooljet.tar.gz', import.meta.url)
 const metadataUtil = 'server/dist/src/modules/meta/util.service.js'
 const onboardingChunk = 'frontend/build/2567.c490630f.chunk.js'
 
-test('first workspace opens its new editor without unloading the desktop window', async () => {
+test('first workspace authorizes the new session before opening its editor without unloading', async () => {
   const { stdout } = await exec('tar', ['-xOzf', release.pathname, onboardingChunk], { maxBuffer: 20 * 1024 * 1024 })
   const onboarding = stdout.split('createNewOnboardingApp:function createNewOnboardingApp()')[1]
   assert.ok(onboarding, 'The pinned release must contain the onboarding action')
@@ -17,16 +17,35 @@ test('first workspace opens its new editor without unloading the desktop window'
   assert.ok(transition, 'The pinned onboarding action must contain its final route transition')
   const events = []
   const state = { idx: 1, key: 'onboarding' }
+  let authorizedCallback
   const window = {
     location: { set href(path) { events.push(['document', path]) } },
     history: { state, replaceState(next, _, path) { events.push(['route', next, path]) } },
     dispatchEvent(event) { events.push(['event', event.type]) },
   }
   runInNewContext('let Y; Y=' + transition, {
-    o: { current_organization_slug: 'review-workspace' }, W: 'created-app', eo: { Yd: () => '' }, window,
+    o: { current_organization_id: 'workspace-id', current_organization_slug: 'review-workspace' },
+    W: 'created-app', eo: { Yd: () => '' }, window,
+    dopameWorkspaceAuth: {
+      DA(update) { events.push(['session', { ...update }]) },
+      Bc(workspaceId, slug, callback, path) {
+        events.push(['authorize', workspaceId, slug, path])
+        authorizedCallback = callback
+      },
+    },
     PopStateEvent: class PopStateEvent { constructor(type) { this.type = type } },
   })
-  assert.deepEqual(events, [['route', state, '/review-workspace/apps/created-app'], ['event', 'popstate']])
+  const path = '/review-workspace/apps/created-app'
+  assert.deepEqual(events, [
+    ['session', { authentication_status: null, authentication_failed: null, isOrgSwitchingFailed: null }],
+    ['authorize', 'workspace-id', 'review-workspace', path],
+  ])
+  authorizedCallback()
+  assert.deepEqual(events.slice(2), [
+    ['session', { authentication_status: true }],
+    ['route', state, path],
+    ['event', 'popstate'],
+  ])
 })
 
 test('local onboarding saves its state without contacting the ToolJet hub when telemetry is disabled', {

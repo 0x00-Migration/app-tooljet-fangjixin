@@ -98,10 +98,19 @@ PATCHES = {
          "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
     ],
     "frontend/build/2567.c490630f.chunk.js": [
-        # Keep the desktop window and its backend alive when onboarding creates My App.
+        # Reuse ToolJet's workspace authorization before navigating within the existing window.
+        # The anonymous setup page still has its previous authentication status in memory.
+        ('el=W(70595),es=o([en,ei,ea,el,eo]);',
+         'el=W(70595),dopameWorkspaceAuth=W(760790),es=o([en,ei,ea,el,eo,dopameWorkspaceAuth]);'),
+        ('[en,ei,ea,el,eo]=es.then?(await es)():es,V.A=(0,et.Ay)',
+         '[en,ei,ea,el,eo,dopameWorkspaceAuth]=es.then?(await es)():es,V.A=(0,et.Ay)'),
         ('"/apps/").concat(W),window.location.href=Y,[2]',
-         '"/apps/").concat(W),window.history.replaceState(window.history.state,"",Y),'
-         'window.dispatchEvent(new PopStateEvent("popstate")),[2]'),
+         '"/apps/").concat(W),'
+         '(0,dopameWorkspaceAuth.DA)({authentication_status:null,authentication_failed:null,isOrgSwitchingFailed:null}),'
+         '(0,dopameWorkspaceAuth.Bc)(o.current_organization_id,o.current_organization_slug,function(){'
+         '(0,dopameWorkspaceAuth.DA)({authentication_status:true});'
+         'window.history.replaceState(window.history.state,"",Y);'
+         'window.dispatchEvent(new PopStateEvent("popstate"))},Y),[2]'),
         # Both upstream logo components install React error handlers. Reassigning an
         # unavailable fallback repeatedly can flood a restarting backend from an open window.
         ('alt:"App Logo",' + UPSTREAM_LOGO_ERROR, 'alt:"App Logo",' + ROOT_LOGO_ERROR),
