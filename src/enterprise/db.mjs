@@ -21,6 +21,21 @@ export function enterprisePools(env) {
   return { meta, data, close: async () => { await Promise.all([meta.end(), data.end()]) } }
 }
 
+export async function transaction(pool, run) {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const result = await run(client)
+    await client.query('COMMIT')
+    return result
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 const CONTROL_SCHEMA = `
 CREATE SCHEMA IF NOT EXISTS dopame_ent;
 
@@ -84,6 +99,10 @@ CREATE TABLE IF NOT EXISTS dopame_ent.workflow_instances (
   UNIQUE (organization_id, request_no)
 );
 
+ALTER TABLE dopame_ent.workflow_instances
+  ADD COLUMN IF NOT EXISTS business_table_id uuid,
+  ADD COLUMN IF NOT EXISTS business_row_id integer;
+
 CREATE TABLE IF NOT EXISTS dopame_ent.approval_tasks (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id uuid NOT NULL,
@@ -143,58 +162,58 @@ export async function bootstrapControl(pools) {
 // table) the same way ToolJet registers an internal table. Physical rows live
 // in tooljet_db under workspace_<orgId>. Metadata lives in tooljet_ce.
 export async function ensurePurchaseTable(pools, organizationId) {
-  const meta = await pools.meta.query(
-    `SELECT id FROM internal_tables WHERE organization_id=$1 AND table_name='purchase_requests' AND deleted_at IS NULL LIMIT 1`,
-    [organizationId])
-  let tableId = meta.rows[0]?.id
-  const columns = {
-    id: randomUUID(), request_no: randomUUID(), applicant: randomUUID(),
-    amount: randomUUID(), currency: randomUUID(), status: randomUUID(),
-    approved_amount: randomUUID(), approver: randomUUID(), note: randomUUID(),
-    created_at: randomUUID(),
-  }
-  const configuration = { columns: { column_names: columns, configurations: Object.fromEntries(Object.values(columns).map(id => [id, {}])) } }
-  if (!tableId) {
-    tableId = randomUUID()
-    const coRelation = randomUUID()
-    await pools.meta.query(
-      `INSERT INTO internal_tables (id, organization_id, table_name, configurations, co_relation_id)
-       VALUES ($1,$2,'purchase_requests',$3,$4) ON CONFLICT (id) DO NOTHING`,
-      [tableId, organizationId, JSON.stringify(configuration), coRelation])
-  }
-  const schemaName = 'workspace_' + organizationId
-  await pools.data.query(`CREATE SCHEMA IF NOT EXISTS ${ident(schemaName)}`)
-  await pools.data.query(`
-    CREATE TABLE IF NOT EXISTS ${ident(schemaName)}.${ident(tableId)} (
-      id serial PRIMARY KEY,
-      request_no text NOT NULL,
-      applicant text NOT NULL,
-      amount numeric(14,2) NOT NULL,
-      currency text NOT NULL DEFAULT 'CNY',
-      status text NOT NULL DEFAULT 'submitted',
-      approved_amount numeric(14,2) NOT NULL DEFAULT 0,
-      approver text NOT NULL DEFAULT '',
-      note text NOT NULL DEFAULT '',
-      created_at timestamptz NOT NULL DEFAULT now()
-    )`)
-  const roleName = 'user_' + organizationId
-  const role = await pools.data.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [roleName])
-  if (!role.rowCount) await pools.data.query(`CREATE ROLE ${ident(roleName)} LOGIN`)
-  for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
-    await pools.data.query(`GRANT ${privilege} ON ${ident(schemaName)}.${ident(tableId)} TO ${ident(roleName)}`)
+  return transaction(pools.data, async data => {
+    await data.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, ['dopame-purchase:' + organizationId])
+    const meta = await pools.meta.query(
+      `SELECT id,configurations FROM internal_tables WHERE organization_id=$1 AND table_name='purchase_requests' AND deleted_at IS NULL LIMIT 1`,
+      [organizationId])
+    let tableId = meta.rows[0]?.id
+    const names = ['id', 'request_no', 'applicant', 'amount', 'currency', 'status', 'approved_amount', 'approver', 'note', 'created_at']
+    const columns = meta.rows[0]?.configurations?.columns?.column_names ||
+      Object.fromEntries(names.map(name => [name, randomUUID()]))
+    const configuration = { columns: { column_names: columns, configurations: Object.fromEntries(Object.values(columns).map(id => [id, {}])) } }
+    if (!tableId) {
+      tableId = randomUUID()
+      const coRelation = randomUUID()
+      await pools.meta.query(
+        `INSERT INTO internal_tables (id, organization_id, table_name, configurations, co_relation_id)
+         VALUES ($1,$2,'purchase_requests',$3,$4) ON CONFLICT (id) DO NOTHING`,
+        [tableId, organizationId, JSON.stringify(configuration), coRelation])
+    }
+    const schemaName = 'workspace_' + organizationId
+    await data.query(`CREATE SCHEMA IF NOT EXISTS ${ident(schemaName)}`)
+    await data.query(`
+      CREATE TABLE IF NOT EXISTS ${ident(schemaName)}.${ident(tableId)} (
+        id serial PRIMARY KEY,
+        request_no text NOT NULL,
+        applicant text NOT NULL,
+        amount numeric(14,2) NOT NULL,
+        currency text NOT NULL DEFAULT 'CNY',
+        status text NOT NULL DEFAULT 'submitted',
+        approved_amount numeric(14,2) NOT NULL DEFAULT 0,
+        approver text NOT NULL DEFAULT '',
+        note text NOT NULL DEFAULT '',
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`)
+    const roleName = 'user_' + organizationId
+    const role = await data.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [roleName])
+    if (!role.rowCount) await data.query(`CREATE ROLE ${ident(roleName)} LOGIN`)
+    for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
+      await data.query(`GRANT ${privilege} ON ${ident(schemaName)}.${ident(tableId)} TO ${ident(roleName)}`)
 
-  // Attach the table to the development environment so ToolJet queries it.
-  const env = await pools.meta.query(
-    `SELECT id FROM app_environments WHERE organization_id=$1 ORDER BY priority LIMIT 1`, [organizationId])
-  const branch = await pools.meta.query(
-    `SELECT id FROM organization_git_sync_branches WHERE organization_id=$1 AND is_default=true LIMIT 1`, [organizationId])
-  if (env.rows[0] && branch.rows[0]) {
-    await pools.meta.query(`
-      INSERT INTO internal_table_relations (id, internal_table_id, environment_id, branch_id, configurations)
-      VALUES ($1,$1,$2,$3,$4) ON CONFLICT (id) DO NOTHING`,
-      [tableId, env.rows[0].id, branch.rows[0].id, JSON.stringify(configuration)])
-  }
-  return { tableId, schema: schemaName, tableName: 'purchase_requests', columns }
+    // Attach the table to the development environment so ToolJet queries it.
+    const env = await pools.meta.query(
+      `SELECT id FROM app_environments WHERE organization_id=$1 ORDER BY priority LIMIT 1`, [organizationId])
+    const branch = await pools.meta.query(
+      `SELECT id FROM organization_git_sync_branches WHERE organization_id=$1 AND is_default=true LIMIT 1`, [organizationId])
+    if (env.rows[0] && branch.rows[0]) {
+      await pools.meta.query(`
+        INSERT INTO internal_table_relations (id, internal_table_id, environment_id, branch_id, configurations)
+        VALUES ($1,$1,$2,$3,$4) ON CONFLICT (id) DO NOTHING`,
+        [tableId, env.rows[0].id, branch.rows[0].id, JSON.stringify(configuration)])
+    }
+    return { tableId, schema: schemaName, tableName: 'purchase_requests', columns }
+  })
 }
 
 export function businessTable(organizationId, tableId) {

@@ -2,7 +2,6 @@
 // Database tables, structured query config) and derive dependencies and reverse
 // lookups. Anything only visible inside a dynamic expression is 待核对.
 const pendingPattern = /\{\{[^}]*\}\}/
-const identifierPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
 async function publishedApps(pools, workspace) {
   const result = await pools.meta.query(`
@@ -11,6 +10,17 @@ async function publishedApps(pools, workspace) {
       FROM apps a JOIN app_versions v ON v.id=a.current_version_id
      WHERE a.organization_id=$1 AND v.status='PUBLISHED'
      ORDER BY COALESCE(v.app_name, a.name), v.name`, [workspace])
+  return result.rows
+}
+
+async function draftVersions(pools, workspace, appId) {
+  if (!appId) return []
+  const result = await pools.meta.query(`
+    SELECT a.id AS app_id, v.id AS version_id, v.name AS version_name
+      FROM app_versions v JOIN apps a ON a.id=v.app_id
+     WHERE a.organization_id=$1 AND a.id=$2 AND v.id IS DISTINCT FROM a.current_version_id
+       AND v.status IS DISTINCT FROM 'PUBLISHED' AND NOT v.is_stub
+     ORDER BY v.updated_at DESC`, [workspace, appId])
   return result.rows
 }
 
@@ -28,41 +38,47 @@ async function collect(pools, workspace, appId, versionId) {
   ])
   const tableMap = new Map(tables.rows.map(table => [table.id, table.table_name]))
   const sourceMap = new Map(sources.rows.map(source => [source.id, source]))
-  const dataSources = sources.rows.map(source => ({
-    id: source.id, name: source.name, type: source.type, kind: source.kind,
-  }))
+  const dataSources = []
   const internalTables = []
   const structured = []
   const invalid = []
   const needsReview = []
   for (const query of queries.rows) {
-    const options = query.options || {}
-    let source = sourceMap.get(query.data_source_id)
+    const reference = { appId, versionId, query: query.name }
+    const source = sourceMap.get(query.data_source_id)
     if (query.data_source_id && !source) {
-      invalid.push({ appId, versionId, query: query.name, kind: 'data_source', ref: query.data_source_id })
+      invalid.push({ ...reference, kind: 'data_source', ref: query.data_source_id })
     }
-    if (source) structured.push({ appId, versionId, query: query.name, kind: 'data_source', ref: source.id, name: source.name })
-    const tableId = options.table_id
-    if (tableId) {
-      if (tableMap.has(tableId)) {
-        internalTables.push({ id: tableId, name: tableMap.get(tableId), query: query.name })
-        structured.push({ appId, versionId, query: query.name, kind: 'internal_table', ref: tableId, name: tableMap.get(tableId) })
+    if (source) {
+      dataSources.push(source)
+      structured.push({ ...reference, kind: 'data_source', ref: source.id, name: source.name })
+    }
+    if (source?.kind !== 'tooljetdb') continue
+    const options = query.options || {}
+    const joins = options.join_table?.joins || []
+    const targets = [
+      options.table_id, options.join_table?.from?.name,
+      ...joins.flatMap(join => [
+        join.table,
+        ...(join.conditions?.conditionsList || []).flatMap(condition => [
+          condition.leftField?.table, condition.rightField?.table,
+        ]),
+      ]),
+    ]
+    for (const id of new Set(targets.filter(value => typeof value === 'string' && value))) {
+      if (pendingPattern.test(id)) {
+        needsReview.push({ ...reference, kind: 'expression', ref: id, note: '动态表引用，待核对' })
+      } else if (tableMap.has(id)) {
+        internalTables.push({ id, name: tableMap.get(id), query: query.name })
+        structured.push({ ...reference, kind: 'internal_table', ref: id, name: tableMap.get(id) })
       } else {
-        invalid.push({ appId, versionId, query: query.name, kind: 'internal_table', ref: tableId })
-      }
-    }
-    // Expression-only references cannot be resolved statically.
-    const expression = JSON.stringify(options)
-    if (pendingPattern.test(expression)) {
-      for (const candidate of expression.match(identifierPattern) || []) {
-        if (tableMap.has(candidate) || sourceMap.has(candidate)) continue
-        needsReview.push({ appId, versionId, query: query.name, kind: 'expression', ref: candidate, note: '动态表达式引用，待核对' })
+        invalid.push({ ...reference, kind: 'internal_table', ref: id })
       }
     }
   }
   const uniqueBy = (items, key) => [...new Map(items.map(item => [key(item), item])).values()]
   return {
-    dataSources,
+    dataSources: uniqueBy(dataSources, item => item.id),
     internalTables: uniqueBy(internalTables, item => item.id),
     structuredConfig: uniqueBy(structured, item => `${item.kind}:${item.ref}:${item.query}`),
     invalidReferences: invalid,
@@ -121,18 +137,23 @@ export function dependencyRoutes(pools) {
       }
       return { references: invalid }
     }
+    if (path === '/deps/drafts' && method === 'POST') {
+      if (!ctx.actor.canPublish) throw Object.assign(new Error('Workspace admin or builder required'), { status: 403 })
+      return { drafts: await draftVersions(pools, workspace, body?.appId) }
+    }
     if (path === '/deps/snapshots' && method === 'GET') {
       const result = await pools.data.query(
         `SELECT * FROM dopame_ent.dependency_snapshots WHERE organization_id=$1 ORDER BY captured_at DESC`, [workspace])
       return { snapshots: result.rows.map(snapshotView) }
     }
     if (path === '/deps/snapshots' && method === 'POST') {
+      if (!ctx.actor.canPublish) throw Object.assign(new Error('Workspace admin or builder required'), { status: 403 })
       const { appId, versionId, kind = 'draft', note = '' } = body || {}
       if (!appId || !versionId) throw Object.assign(new Error('appId and versionId are required'), { status: 400 })
-      const owned = await pools.meta.query(
-        `SELECT v.id FROM app_versions v JOIN apps a ON a.id=v.app_id
-          WHERE v.id=$1 AND v.app_id=$2 AND a.organization_id=$3`, [versionId, appId, workspace])
-      if (!owned.rowCount) throw Object.assign(new Error('App version not found in workspace'), { status: 404 })
+      const choices = kind === 'published' ? await publishedApps(pools, workspace)
+        : kind === 'draft' ? await draftVersions(pools, workspace, appId) : []
+      if (!choices.some(app => app.app_id === appId && app.version_id === versionId))
+        throw Object.assign(new Error('Matching app version not found in this workspace'), { status: 404 })
       const dependencies = await collect(pools, workspace, appId, versionId)
       const result = await pools.data.query(`
         INSERT INTO dopame_ent.dependency_snapshots
@@ -142,81 +163,26 @@ export function dependencyRoutes(pools) {
       return { snapshot: snapshotView(result.rows[0]) }
     }
     if (path === '/deps/impact' && method === 'POST') {
-      const { appId } = body || {}
-      if (!appId) throw Object.assign(new Error('appId is required'), { status: 400 })
-      const snapshots = await pools.data.query(`
-        SELECT * FROM dopame_ent.dependency_snapshots
-         WHERE organization_id=$1 AND app_id=$2 ORDER BY captured_at DESC`, [workspace, appId])
-      const draft = snapshots.rows.find(row => row.kind === 'draft')
-      const published = snapshots.rows.find(row => row.kind === 'published')
-      const current = await publishedApps(pools, workspace)
+      if (!ctx.actor.canPublish) throw Object.assign(new Error('Workspace admin or builder required'), { status: 403 })
+      const { appId, versionId } = body || {}
+      if (!appId || !versionId) throw Object.assign(new Error('Select an app and a saved draft'), { status: 400 })
+      const [current, drafts] = await Promise.all([publishedApps(pools, workspace), draftVersions(pools, workspace, appId)])
       const live = current.find(app => app.app_id === appId)
-      const baselineDependencies = published?.dependencies || live?.dependencies || {}
-      const targetDependencies = draft?.dependencies || baselineDependencies
-      const impact = diff(baselineDependencies, targetDependencies)
+      const draft = drafts.find(app => app.version_id === versionId)
+      if (!live || !draft) throw Object.assign(new Error('Published app or draft not found'), { status: 404 })
+      const [baseline, target] = await Promise.all([
+        collect(pools, workspace, appId, live.version_id),
+        collect(pools, workspace, appId, draft.version_id),
+      ])
       return {
         appId,
-        baseline: published ? snapshotView(published) : (live ? {
-          appId: live.app_id, appVersionId: live.version_id,
-          kind: 'published-live', capturedAt: live.published_at,
-          dependencies: baselineDependencies,
-        } : null),
-        draft: draft ? snapshotView(draft) : null,
-        current: live ? { versionId: live.version_id, versionName: live.version_name } : null,
-        baselineSource: published ? 'saved-published-snapshot' : 'live-published-version',
-        targetSource: draft ? 'saved-draft-snapshot' : 'live-published-version',
-        impact,
+        baseline: { appId, appVersionId: live.version_id, kind: 'published', dependencies: baseline },
+        draft: { appId, appVersionId: draft.version_id, kind: 'draft', dependencies: target },
+        current: { versionId: live.version_id, versionName: live.version_name },
+        baselineSource: '当前发布版本',
+        targetSource: draft.version_name,
+        impact: diff(baseline, target),
       }
-    }
-    // Seed an invalid reference in a published app version for acceptance testing.
-    if (path === '/deps/test-invalid' && method === 'POST') {
-      if (!ctx.actor.isAdmin) throw Object.assign(new Error('Workspace admin required'), { status: 403 })
-      const { appId, versionId, queryName } = body || {}
-      const missing = '00000000-0000-0000-0000-' + String(Date.now()).padStart(12, '0').slice(-12)
-      const options = { operation: 'list_rows', table_id: missing }
-      const result = await pools.meta.query(`
-        INSERT INTO data_queries (id,name,data_source_id,app_version_id,options)
-        VALUES (gen_random_uuid(),$1,$2,$3,$4) RETURNING id`,
-        [queryName || 'brokenReferenceTest', null, versionId, JSON.stringify(options)])
-      return { queryId: result.rows[0].id, missingTableId: missing, appId }
-    }
-    // Seed a real dependency as a test fixture so the impact preview can show
-    // an added structured reference without driving the upstream editor.
-    if (path === '/deps/test-dependency' && method === 'POST') {
-      if (!ctx.actor.isAdmin) throw Object.assign(new Error('Workspace admin required'), { status: 403 })
-      const { appId, versionId, queryName, tableId } = body || {}
-      let target = tableId
-      if (!target) {
-        const table = await pools.meta.query(`
-          SELECT id FROM internal_tables
-           WHERE organization_id=$1 AND deleted_at IS NULL AND table_name='purchase_requests'
-           ORDER BY created_at DESC LIMIT 1`, [workspace])
-        target = table.rows[0]?.id
-      }
-      if (!target) throw Object.assign(new Error('No ToolJet Database table available'), { status: 400 })
-      const source = await pools.meta.query(`
-        SELECT id FROM data_sources
-         WHERE organization_id=$1 AND (app_version_id=$2 OR app_version_id IS NULL)
-           AND (kind::text ILIKE '%tooljet%' OR type::text ILIKE '%tooljet%' OR name::text ILIKE '%tooljet%')
-         LIMIT 1`, [workspace, versionId])
-      const result = await pools.meta.query(`
-        INSERT INTO data_queries (id,name,data_source_id,app_version_id,options)
-        VALUES (gen_random_uuid(),$1,$2,$3,$4) RETURNING id`,
-        [queryName || 'addedDependencyTest', source.rows[0]?.id || null, versionId,
-          JSON.stringify({ operation: 'list_rows', table_id: target })])
-      return { queryId: result.rows[0].id, tableId: target, appId, versionId }
-    }
-    // Seed an expression-only reference that cannot be resolved statically.
-    if (path === '/deps/test-expression' && method === 'POST') {
-      if (!ctx.actor.isAdmin) throw Object.assign(new Error('Workspace admin required'), { status: 403 })
-      const { appId, versionId, queryName } = body || {}
-      const candidate = '00000000-0000-0000-0000-' + String(Date.now() + 1).padStart(12, '0').slice(-12)
-      const options = { operation: 'list_rows', table_id: '{{ \'' + candidate + '\' }}' }
-      const result = await pools.meta.query(`
-        INSERT INTO data_queries (id,name,data_source_id,app_version_id,options)
-        VALUES (gen_random_uuid(),$1,$2,$3,$4) RETURNING id`,
-        [queryName || 'expressionReviewTest', null, versionId, JSON.stringify(options)])
-      return { queryId: result.rows[0].id, expressionRef: candidate, appId, versionId }
     }
     return null
   }

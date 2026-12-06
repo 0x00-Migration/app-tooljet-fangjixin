@@ -1,7 +1,7 @@
 // Enterprise HTTP service. It listens on its own unix socket and is routed by
 // the app gateway under /dopame-ent, so every feature is reached from the same
 // Dopame application window with the ToolJet session cookie attached.
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { connect } from 'node:net'
 import { authorize } from './auth.mjs'
 import { bootstrapControl, enterprisePools, ensurePurchaseTable } from './db.mjs'
@@ -34,9 +34,24 @@ function readBody(req) {
   })
 }
 
-export async function enterpriseService({ socket, env, secret, log = () => {} }) {
+function canOpenRelease(socketPath, slug, cookie, workspace) {
+  return new Promise((resolve, reject) => {
+    const call = request({
+      socketPath, path: '/api/apps/slugs/' + encodeURIComponent(slug),
+      headers: { cookie, 'tj-workspace-id': workspace, connection: 'close' },
+    }, response => {
+      response.resume()
+      resolve(response.statusCode >= 200 && response.statusCode < 300)
+    })
+    call.once('error', reject)
+    call.setTimeout(5000, () => call.destroy(new Error('ToolJet permission check timed out')))
+    call.end()
+  })
+}
+
+export async function enterpriseService({ socket, tooljetSocket, env, secret, listen, log = () => {} }) {
   const pools = enterprisePools(env)
-  await bootstrapControl(pools)
+  try { await bootstrapControl(pools) } catch (error) { await pools.close(); throw error }
   const ensure = workspace => ensurePurchaseTable(pools, workspace)
   const handlers = [
     modelRoutes(pools, ensure), workflowRoutes(pools, ensure),
@@ -58,6 +73,20 @@ export async function enterpriseService({ socket, env, secret, log = () => {} })
       const api = path.slice(4)
       if (api === '/session' && req.method === 'GET') { send(res, 200, actor); return }
       const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {}
+      if (body?.expectedUserId !== undefined && body.expectedUserId !== actor.userId)
+        throw Object.assign(new Error('Sign in as the account that started this operation'), { status: 403 })
+      if (body?.appSlug !== undefined) {
+        const slug = body.appSlug
+        if (typeof slug !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(slug))
+          throw Object.assign(new Error('Invalid published application link'), { status: 400 })
+        const result = await pools.meta.query(`
+          SELECT a.id, v.id AS version_id FROM apps a JOIN app_versions v ON v.id=a.current_version_id
+           WHERE a.organization_id=$1 AND (a.slug=$2 OR v.slug=$2 OR a.id::text=$2) AND v.status='PUBLISHED'`,
+          [actor.workspace, slug])
+        if (!result.rowCount || !(await canOpenRelease(tooljetSocket, slug, req.headers.cookie, actor.workspace)))
+          throw Object.assign(new Error('This published application is unavailable'), { status: 403 })
+        ctx.release = result.rows[0]
+      }
       for (const handler of handlers) {
         const result = await handler(ctx, api, req.method, body)
         if (result !== null) { send(res, 200, result); return }
@@ -71,10 +100,7 @@ export async function enterpriseService({ socket, env, secret, log = () => {} })
     }
   })
   server.on('error', error => log('[enterprise] server error', error))
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(socket, resolve)
-  })
+  try { await listen(server, socket) } catch (error) { await pools.close(); throw error }
   log('[tooljet] enterprise console ready')
   return {
     close: async () => { server.close(); await pools.close() },

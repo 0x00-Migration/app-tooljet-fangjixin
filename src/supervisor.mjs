@@ -42,6 +42,10 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
   let enterprise
   const group = processes(fail)
   const startup = httpServer((req, res) => {
+    if (ready && !enterpriseReady && /^\/dopame-ent(?:\/|$)/.test(req.url)) {
+      res.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' })
+      return res.end(JSON.stringify({ error: 'Enterprise Console is unavailable. Restart ToolJet to retry.' }))
+    }
     const page = (req.headers.accept || '').includes('text/html')
     res.setHeader('Cache-Control', 'no-store')
     if (!page) {
@@ -116,11 +120,13 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     await waitFor(service, () => failed || stopping)
     startPostgrest()
     await waitFor(appEnv.TOOLJET_POSTGREST_SOCKET, () => failed || stopping)
-    state = '正在启动企业中心'
-    enterprise = await enterpriseService({ socket: enterpriseSocket, env: appEnv,
-      secret: secrets.SECRET_KEY_BASE, log: console.info })
-    enterpriseReady = true
     ready = true
-    console.info('[tooljet] ToolJet CE, PostgreSQL, Redis, PostgREST 和企业中心已就绪')
+    console.info('[tooljet] ToolJet CE, PostgreSQL, Redis and PostgREST are ready')
+    try {
+      enterprise = await enterpriseService({ socket: enterpriseSocket, tooljetSocket: service, env: appEnv,
+        secret: secrets.SECRET_KEY_BASE, listen, log: console.info })
+      if (stopping || failed) await enterprise.close()
+      else enterpriseReady = true
+    } catch (error) { console.error('[enterprise] startup failed', error) }
   } catch (error) { fail(error) }
 }

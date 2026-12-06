@@ -31,8 +31,12 @@ export function cookieValue(header, name) {
 }
 
 export async function authorize(req, secret, pools) {
-  const token = cookieValue(req.headers.cookie, 'tj_auth_token')
-  const payload = verifyToken(token, secret)
+  let payload
+  try {
+    payload = verifyToken(cookieValue(req.headers.cookie, 'tj_auth_token'), secret)
+  } catch {
+    throw Object.assign(new Error('ToolJet session is missing or invalid'), { status: 401 })
+  }
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
   if (!payload.username || !payload.sessionId || !uuid.test(payload.username) || !uuid.test(payload.sessionId))
     throw Object.assign(new Error('Invalid session payload'), { status: 401 })
@@ -45,10 +49,10 @@ export async function authorize(req, secret, pools) {
   if (session.rows[0].user_id !== payload.username)
     throw Object.assign(new Error('Session mismatch'), { status: 401 })
 
-  const workspace = req.headers['tj-workspace-id'] ||
-    req.headers['x-dopame-workspace'] ||
-    (payload.organizationIds || [])[0]
-  if (!workspace || !uuid.test(workspace) || !(payload.organizationIds || []).includes(workspace))
+  const organizations = Array.isArray(payload.organizationIds) ? payload.organizationIds : []
+  const workspace = req.headers['tj-workspace-id'] || req.headers['x-dopame-workspace'] ||
+    (organizations.length === 1 ? organizations[0] : null)
+  if (typeof workspace !== 'string' || !uuid.test(workspace) || !organizations.includes(workspace))
     throw Object.assign(new Error('Workspace not in session'), { status: 403 })
 
   const member = await pools.meta.query(

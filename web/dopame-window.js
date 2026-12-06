@@ -36,12 +36,103 @@
     if (path && nativeOpen) { event.preventDefault(); void openPath(path) }
   }, true)
 
+  function publishedApp() {
+    const match = /^\/applications\/([a-z0-9_-]+)(?:\/|$)/i.exec(location.pathname)
+    if (!match) throw new Error('Open the published ToolJet application first')
+    return match[1]
+  }
+
+  async function enterpriseRequest(path, workspace, body) {
+    const response = await fetch('/dopame-ent/api' + path, {
+      method: body ? 'POST' : 'GET',
+      credentials: 'same-origin',
+      headers: { 'tj-workspace-id': workspace, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify({ ...body, appSlug: publishedApp() }) : undefined,
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw Object.assign(new Error(data.error || 'HTTP ' + response.status), { status: response.status })
+    return data
+  }
+
+  let purchaseScope
+  async function preparePurchases() {
+    const appSlug = publishedApp()
+    if (!purchaseScope || purchaseScope.appSlug !== appSlug) {
+      const result = await fetch('/api/session?appId=' + encodeURIComponent(appSlug))
+      const current = await result.json()
+      if (!result.ok || !current.current_organization_id) throw new Error('Sign in and open the application while connected')
+      const actor = await enterpriseRequest('/session', current.current_organization_id)
+      purchaseScope = { appSlug, workspace: actor.workspace, userId: actor.userId }
+    }
+    return purchaseScope
+  }
+
+  const offlineKey = scope => 'tooljet-purchase:' + scope.workspace + ':' + scope.userId + ':' + scope.appSlug + ':'
+  function pendingPurchases(scope) {
+    const prefix = offlineKey(scope)
+    return Object.keys(localStorage).filter(key => key.startsWith(prefix))
+      .flatMap(key => {
+        try { return [JSON.parse(localStorage.getItem(key))] } catch { return [] }
+      })
+      .filter(Boolean)
+  }
+
+  async function uploadPurchase(scope, item) {
+    const key = offlineKey(scope) + item.clientSubmissionId
+    try {
+      await enterpriseRequest('/offline/submit', scope.workspace, { ...item, expectedUserId: scope.userId })
+      localStorage.removeItem(key)
+      return { clientSubmissionId: item.clientSubmissionId, status: 'synced' }
+    } catch (error) {
+      const transient = !error.status || error.status === 408 || error.status === 429 || error.status >= 500
+      return { clientSubmissionId: item.clientSubmissionId, status: transient ? 'pending' : 'needs_attention', error: error.message }
+    }
+  }
+
+  window.DopameToolJet = Object.freeze({
+    async readModel(modelId, filters = []) {
+      const scope = await preparePurchases()
+      return enterpriseRequest('/models/' + encodeURIComponent(modelId) + '/query', scope.workspace, { filters })
+    },
+    async submitForApproval({ requestNo, amount, approverId, note = '', currency = 'CNY' }) {
+      const scope = await preparePurchases()
+      return enterpriseRequest('/workflow/submit', scope.workspace, { requestNo, amount, approverId, note, currency, expectedUserId: scope.userId })
+    },
+    async pendingPurchases() {
+      const scope = await preparePurchases()
+      return pendingPurchases(scope)
+    },
+    async saveOffline({ requestNo, amount, note = '', currency = 'CNY' }) {
+      const scope = await preparePurchases()
+      if (!requestNo || !Number.isFinite(Number(amount)) || Number(amount) <= 0) throw new Error('Enter a request number and a positive amount')
+      const clientSubmissionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
+      const item = { clientSubmissionId, requestNo, amount, note, currency }
+      localStorage.setItem(offlineKey(scope) + clientSubmissionId, JSON.stringify(item))
+      return uploadPurchase(scope, item)
+    },
+    async syncOffline() {
+      const scope = await preparePurchases()
+      return Promise.all(pendingPurchases(scope).map(item => uploadPurchase(scope, item)))
+    },
+  })
+
   function mount() {
     const enterprise = document.createElement('button')
     enterprise.type = 'button'
     enterprise.textContent = 'Enterprise Console'
     enterprise.style.cssText = 'position:fixed;bottom:10px;right:150px;z-index:1100;border:1px solid #174ea6;border-radius:6px;background:#174ea6;color:#fff;padding:5px 10px;font:13px system-ui;cursor:pointer'
-    enterprise.onclick = () => { location.href = '/dopame-ent/' }
+    enterprise.onclick = async () => {
+      try {
+        const slug = location.pathname.split('/')[1]
+        const query = slug ? '?workspaceSlug=' + encodeURIComponent(slug) : ''
+        const response = await fetch('/api/session' + query)
+        const session = await response.json()
+        if (!response.ok || !session.current_organization_id) throw new Error('Missing workspace')
+        location.href = '/dopame-ent/?workspace=' + encodeURIComponent(session.current_organization_id)
+      } catch {
+        enterprise.textContent = 'Enterprise Console · sign in first'
+      }
+    }
 
     const trigger = document.createElement('button')
     trigger.type = 'button'

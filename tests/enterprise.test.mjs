@@ -66,14 +66,30 @@ test('SQL identifiers are quoted so workspace ids and table ids cannot inject SQ
   assert.equal(ident('a"b'), '"a""b"')
 })
 
-test('a draft never changes the definition an app-bound version reads', async () => {
-  // The query route resolves the pinned version before deriving fields/metric;
-  // regression guard for reading the model's draft after creating version 2.
-  const source = (await import('node:fs')).readFileSync(
-    new URL('../src/enterprise/models.mjs', import.meta.url), 'utf8')
-  assert.match(source, /pinnedVersion = version \|\| row\.published_version/)
-  assert.match(source, /SELECT definition FROM dopame_ent\.model_versions WHERE model_id=\$1 AND version=\$2/)
-  assert.match(source, /modelRows\(pools, row, body\?\.filters \|\| \[\], pinned, pinnedVersion\)/)
+test('a bound application reads the published snapshot and rejects a missing snapshot', async () => {
+  const { modelRoutes } = await import('../src/enterprise/models.mjs')
+  const draft = { id: user, source_table_id: session, organization_id: workspaceA, version: 2, published_version: 2 }
+  const published = { fields: [{ column: 'id' }], filters: [] }
+  let hasPublishedSnapshot = true
+  const data = { query: async (sql, params) => {
+    if (sql.includes('FROM dopame_ent.models')) return { rowCount: 1, rows: [draft] }
+    if (sql.includes('FROM dopame_ent.app_model_bindings')) return { rows: [{ bound_version: 1 }] }
+    if (sql.includes('FROM dopame_ent.model_versions')) {
+      assert.equal(params[1], 1)
+      assert.match(sql, /status='published'/)
+      return { rows: hasPublishedSnapshot ? [{ definition: published }] : [] }
+    }
+    if (sql.startsWith('SELECT "id" FROM')) return { rows: [{ id: 10 }] }
+    throw new Error(sql)
+  } }
+  const run = modelRoutes({ data })
+  const actor = { workspace: workspaceA, canPublish: true }
+  const query = () => run({ workspace: workspaceA, actor }, '/models/' + user + '/query', 'POST', { appId: workspaceB })
+  const result = await query()
+  assert.equal(result.definitionVersion, 1)
+  assert.deepEqual(result.rows, [{ id: 10 }])
+  hasPublishedSnapshot = false
+  await assert.rejects(query, { status: 409 })
 })
 
 test('the enterprise console is self contained and exposes all four feature tabs', () => {
@@ -83,7 +99,138 @@ test('the enterprise console is self contained and exposes all four feature tabs
   for (const endpoint of ['/models', '/workflow/submit', '/deps/apps', '/offline/submit'])
     assert.ok(script.includes(endpoint), endpoint)
   assert.ok(script.includes('localStorage'), 'offline queue persists locally')
-  assert.ok(script.includes("'/offline/unavailable'"), 'offline failure can be exercised')
+  assert.ok(!script.includes("/offline/unavailable"), "sync always uses the actual destination")
   assert.ok(script.includes('clientSubmissionId'), 'stable submission id reaches the server')
   assert.ok(enterpriseStyle().includes('.tag.待同步'))
+})
+
+test('dependency preview uses the actual published and draft versions', async () => {
+  const { dependencyRoutes } = await import('../src/enterprise/deps.mjs')
+  const base = { app_id: user, version_id: workspaceA, version_name: 'v1', status: 'PUBLISHED' }
+  const draft = { app_id: user, version_id: workspaceB, version_name: 'v2', status: 'DRAFT' }
+  const meta = { query: async (sql, params) => {
+    if (sql.includes('a.current_version_id') && sql.includes('ORDER BY COALESCE')) return { rows: [base] }
+    if (sql.includes('FROM app_versions v JOIN apps')) return { rows: [draft] }
+    if (sql.includes('FROM data_sources')) return { rows: [{ id: user, kind: 'tooljetdb' }, { id: session, kind: 'restapi' }] }
+    if (sql.includes('FROM internal_tables')) return { rows: [{ id: user, table_name: 'purchases' }] }
+    if (sql.includes('FROM data_queries')) return { rows: [
+      { name: 'primary', data_source_id: user, options: { table_id: user } },
+      ...(params[0] === workspaceB ? [{ name: 'dynamic', data_source_id: user, options: { table_id: '{{variables.tableId}}' } }] : []),
+    ] }
+    throw new Error(sql)
+  } }
+  const data = { query: async () => ({ rows: [] }) }
+  const handle = dependencyRoutes({ data, meta })
+  const context = { workspace: session, actor: { userId: user, canPublish: true } }
+  const { assets } = await handle(context, '/deps/assets', 'GET')
+  assert.deepEqual(assets.map(item => item.id), [user, user])
+  const result = await handle(context, '/deps/impact', 'POST', { appId: user, versionId: workspaceB })
+  assert.equal(result.baseline.appVersionId, workspaceA)
+  assert.equal(result.draft.appVersionId, workspaceB)
+  assert.deepEqual(result.impact.added, [])
+  assert.deepEqual(result.impact.invalid, [])
+  assert.equal(result.impact.needsReview[0].query, 'dynamic')
+})
+
+test('missing or malformed ToolJet authentication is reported as 401', async () => {
+  for (const cookie of ['', 'tj_auth_token=bad', 'tj_auth_token=%']) {
+    await assert.rejects(() => authorize({ headers: { cookie } }, secret, {}), { status: 401 })
+  }
+})
+
+test('approving a deleted purchase row rolls back without deciding the task', async () => {
+  const { workflowRoutes } = await import('../src/enterprise/workflow.mjs')
+  const queries = []
+  const client = { query: async (sql, params) => {
+    queries.push(sql)
+    if (sql.includes('FROM dopame_ent.approval_tasks')) return {
+      rows: [{ instance_id: session, assignee_id: user, status: 'pending', request_no: 'PO-A1',
+        amount: 10, business_table_id: workspaceB, business_row_id: 10 }],
+    }
+    if (sql.startsWith('UPDATE "workspace_')) {
+      assert.deepEqual(params.slice(-2), [10, 'PO-A1'])
+      return { rowCount: 0 }
+    }
+    return { rows: [] }
+  }, release: () => {} }
+  const meta = { query: async () => ({ rows: [{ id: workspaceB }] }) }
+  const routes = workflowRoutes({ data: { connect: async () => client }, meta })
+  const actor = { userId: user, isAdmin: true, name: 'Reviewer' }
+  await assert.rejects(() => routes({ workspace: workspaceA, actor }, '/workflow/todos/' + session + '/approve', 'POST', {}),
+    { status: 409 })
+  assert.equal(queries.at(-1), 'ROLLBACK')
+  assert.ok(!queries.some(sql => sql.includes('UPDATE dopame_ent.approval_tasks')))
+})
+
+test('offline sync requires the account that created the pending submission', async () => {
+  const { offlineRoutes } = await import('../src/enterprise/offline.mjs')
+  const routes = offlineRoutes({})
+  const actor = { userId: user }
+  const body = { appId: 'enterprise-console', clientSubmissionId: 'local-001', requestNo: 'TEST-001', amount: 9 }
+  await assert.rejects(() => routes({ workspace: workspaceA, actor }, '/offline/submit', 'POST',
+    { ...body, expectedUserId: workspaceB }), { status: 403 })
+  await assert.rejects(() => routes({ workspace: workspaceA, actor }, '/offline/submit', 'POST',
+    { ...body, expectedUserId: user, appId: workspaceB }), { status: 404 })
+})
+
+test('a released form keeps overlapping offline saves across a window reload', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { runInNewContext } = await import('node:vm')
+  const { webcrypto } = await import('node:crypto')
+  const script = await readFile(new URL('../web/dopame-window.js', import.meta.url), 'utf8')
+  const storage = Object.create(null)
+  const localStorage = new Proxy(storage, {
+    get: (target, key) => ({
+      setItem: (name, value) => { target[name] = value },
+      getItem: name => target[name] ?? null,
+      removeItem: name => { delete target[name] },
+    })[key] ?? target[key],
+  })
+  const sent = []
+  const stored = new Map()
+  let online = false
+  let started
+  let releaseFirst
+  const startedFirst = new Promise(resolve => { started = resolve })
+  const firstRequest = new Promise(resolve => { releaseFirst = resolve })
+  const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data })
+  const fetch = async (url, options) => {
+    if (url.startsWith('/api/session?')) return response({ current_organization_id: workspaceA })
+    if (url.endsWith('/session')) return response({ workspace: workspaceA, userId: user })
+    const body = JSON.parse(options.body)
+    assert.equal(body.appSlug, 'purchases')
+    assert.equal(body.expectedUserId, user)
+    sent.push(body)
+    if (!online) {
+      if (body.requestNo === 'OFF-A') { started(); await firstRequest }
+      throw new TypeError('Network unavailable')
+    }
+    if (!stored.has(body.clientSubmissionId)) stored.set(body.clientSubmissionId, body.requestNo)
+    return response({ ok: true })
+  }
+  function instance() {
+    const window = { open() {} }
+    runInNewContext(script, {
+      window, document: { addEventListener() {} }, location: { pathname: '/applications/purchases' },
+      fetch, crypto: webcrypto, localStorage,
+    }, { importModuleDynamically: () => Promise.reject(new Error('Browser fixture has no ACDE modules')) })
+    return window.DopameToolJet
+  }
+  const before = instance()
+  await before.pendingPurchases()
+  const slow = before.saveOffline({ requestNo: 'OFF-A', amount: 10 })
+  await startedFirst
+  assert.equal((await before.saveOffline({ requestNo: 'OFF-B', amount: 20 })).status, 'pending')
+  releaseFirst()
+  assert.equal((await slow).status, 'pending')
+
+  const reopened = instance()
+  assert.deepEqual(Array.from(await reopened.pendingPurchases(), item => item.requestNo).sort(), ['OFF-A', 'OFF-B'])
+  online = true
+  assert.deepEqual(Array.from(await reopened.syncOffline(), item => item.status), ['synced', 'synced'])
+  assert.equal((await reopened.pendingPurchases()).length, 0)
+  assert.deepEqual([...stored.values()].sort(), ['OFF-A', 'OFF-B'])
+  for (const number of ['OFF-A', 'OFF-B']) {
+    assert.equal(new Set(sent.filter(item => item.requestNo === number).map(item => item.clientSubmissionId)).size, 1)
+  }
 })
