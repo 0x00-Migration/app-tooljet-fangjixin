@@ -49,6 +49,7 @@ test('database actions write and read a row in the active workspace', async () =
 
 test('publishing confirms the actual released version before a native window can open', async () => {
   let published = false
+  let opened = { window: 42 }
   const action = runActions(async (url, request) => {
     if (url === '/api/session') return Response.json({ current_organization_id: workspaceId })
     assert.equal(request.headers['tj-workspace-id'], workspaceId)
@@ -64,12 +65,17 @@ test('publishing confirms the actual released version before a native window can
     assert.equal(id, 'tooljet')
     assert.deepEqual(request, { kind: 'open-published', path: '/applications/office-form' })
     assert.deepEqual(options, { newWindow: true })
-    return { window: 42 }
+    return opened
   })
   assert.equal((await action('open-published', { appId })).error.code, 'not_published')
   const release = await action('release-app', { appId, versionId })
   assert.deepEqual(release.output, { appId, versionId, path: '/applications/office-form' })
   assert.deepEqual((await action('open-published', { appId })).output, { ...release.output, window: 42 })
+  // The restricted runtime assigns an instance before the compositor maps it.
+  opened = { window: 0, instance: 2 }
+  assert.deepEqual((await action('open-published', { appId })).output, { ...release.output, instance: 2, state: 'starting' })
+  opened = { window: 0 }
+  assert.equal((await action('open-published', { appId })).error.code, 'unexpected_result')
 })
 
 test('adding a Rocket 2.0 form persists it beneath an existing component in the selected draft', async () => {

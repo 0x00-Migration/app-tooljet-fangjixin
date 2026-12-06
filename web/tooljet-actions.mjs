@@ -198,7 +198,8 @@ export function installToolJetActions(actions, open, request = globalThis.fetch.
   actions.handle('open-published', ({ appId }, call) => run(call, async api => {
     const result = await released(api, id(appId, 'Application ID'))
     const opened = await open('tooljet', { kind: 'open-published', path: result.path }, { newWindow: true })
-    if (!opened?.window) throw invalidResult('Dopame did not confirm a new ToolJet window.')
-    return { ...result, window: opened.window }
+    if (opened?.window > 0) return { ...result, window: opened.window }
+    if (opened?.instance > 0) return { ...result, instance: opened.instance, state: 'starting' }
+    throw invalidResult('Dopame did not confirm a new ToolJet window.')
   }))
 }

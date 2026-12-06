@@ -29,7 +29,7 @@ python3 scripts/check-package.py
 ## 改了什么（与上游的差异）
 
 - 让 Bun 运行原版 NestJS 服务端、TypeORM 迁移和数据源插件。编辑器和发布页面使用同一版本的 React 构建产物。构建脚本从官方 CE 镜像中读取锁定哈希的发布层，逐层校验并应用补丁。 [镜像锁定清单](scripts/tooljet-image.lock.json) · [打包脚本](scripts/prepare-tooljet.py)
-- 把 HTTP、Redis 和 PostgREST 的连接接到应用专属套接字。第一次启动时，从包内解压服务文件、创建本机密钥和数据库，再执行上游迁移。后续启动复用同一份数据。示例数据库只在首次初始化时导入。 [运行时补丁](patches/ce_runtime.py) · [服务启动](src/services.mjs) · [应用入口](server.ts)
+- 把 HTTP、Redis 和 PostgREST 的连接接到应用专属套接字。第一次启动时，从包内解压服务文件、创建本机密钥和数据库，再执行上游迁移。多个窗口共用同一份数据，由一个窗口持有数据库服务。关闭这个窗口时，仍打开的 ToolJet 窗口接手启动服务，期间可等服务就绪再提交。示例数据库只在首次初始化时导入。 [运行时补丁](patches/ce_runtime.py) · [服务启动](src/services.mjs) · [应用入口](server.ts)
 - 管理员与工作区初始化在本地保存。包内默认停用 ToolJet 遥测，并在初始化时跳过 ToolJet Hub 的订阅请求。 [运行时补丁](patches/ce_runtime.py)
 - **支持直接打开或刷新编辑器和发布链接。** 对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求返回 ToolJet 前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
 - 把数据源驱动改为用到时加载。发行包省去需要另外授权的 IBM DB2、SAP HANA 客户端，以及 Pyodide 的可选科学计算包。核心流程使用内置的 ToolJet Database。 [驱动补丁](patches/ce_runtime.py)
@@ -146,6 +146,6 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 | `inspect-app-draft` | 按应用 ID 查看当前编辑版本、页面 ID 和组件名称。应用 ID 可从编辑器地址中的 `/apps/<id>` 取得。 |
 | `add-message-form` | 在指定编辑版本和页面添加带必填 Message 字段的 Rocket 2.0 表单，并返回已保存组件 ID。在编辑器重新打开页面后可见。可在编辑器中为提交事件绑定所需查询。 |
 | `create-message-table`、`add-table-message`、`find-table-message` | 创建含 `id` 和 `message` 的内置表，按表 ID 写入消息，并按返回的行 ID 读回。也可从工作区的 **Database** 打开表查看。 |
-| `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。 |
+| `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。新窗口仍在启动时，返回实例 ID 和 `starting`。 |
 
 动作使用当前窗口的登录会话，请求由 ToolJet 原有的工作区权限校验处理。写入和发布受 Dopame 的动作审批约束。 [配置](acde.config.jsonc)

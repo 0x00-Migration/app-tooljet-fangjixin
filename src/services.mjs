@@ -99,7 +99,7 @@ export async function databases({ native, data, sockets, secrets, group }) {
     'unix_socket_directories=' + sockets, '-c', 'unix_socket_permissions=0700', '-p', '5432'], { env }, true)
   group.run(join(native, 'redis/redis-server'), [redisConf, '--port', '0', '--unixsocket', redisSocket,
     '--unixsocketperm', '700', '--dir', redis, '--appendonly', 'yes', '--save', '', '--maxmemory-policy', 'noeviction'], {}, true)
-  const config = { host: sockets, port: 5432, user: 'tooljet_install', database: 'postgres', password: secrets.PG_PASS, connectionTimeoutMillis: 1000 }
+  const config = { host: sockets, port: 5432, user: 'tooljet_install', database: 'postgres', password: secrets.PG_PASS, connectionTimeoutMillis: 5000 }
   const deadline = Date.now() + 60000
   for (;;) {
     try {
