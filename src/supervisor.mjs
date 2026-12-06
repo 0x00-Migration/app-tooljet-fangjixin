@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { databases, processes } from './services.mjs'
 import { installationSecrets, unpack } from './installation.mjs'
 import { startupPage } from './startup-page.mjs'
+import { enterpriseService } from './enterprise/service.mjs'
 
 function probe(path) {
   return new Promise((resolve, reject) => {
@@ -32,10 +33,13 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
   await mkdir(sockets, { mode: 0o700, recursive: true })
   const bootSocket = join(sockets, 'start.sock')
   const service = join(sockets, 'tooljet.sock')
+  const enterpriseSocket = join(sockets, 'enterprise.sock')
   let state = '正在准备 ToolJet 社区版文件'
   let ready = false
+  let enterpriseReady = false
   let failed = false
   let stopping = false
+  let enterprise
   const group = processes(fail)
   const startup = httpServer((req, res) => {
     const page = (req.headers.accept || '').includes('text/html')
@@ -48,14 +52,37 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     res.end(startupPage(state))
   })
   // The compositor may half-close its request before the upstream response arrives.
+  // Read the request line first so the enterprise console can share this socket.
   const gateway = createServer({ allowHalfOpen: true }, client => {
-    const next = connect(ready ? service : bootSocket)
-    client.pipe(next, { end: false })
-    next.pipe(client, { end: false })
-    next.on('end', () => client.end())
-    next.on('error', () => client.destroy())
-    client.on('error', () => next.destroy())
-    client.on('close', () => next.destroy())
+    let decided = false
+    let buffered = []
+    let next
+    client.on('data', function onData(chunk) {
+      if (decided) return
+      buffered.push(chunk)
+      const head = Buffer.concat(buffered).toString('latin1')
+      const end = head.indexOf('\r\n')
+      if (end < 0) {
+        if (head.length > 16384) client.destroy()
+        return
+      }
+      decided = true
+      client.removeListener('data', onData)
+      const path = head.slice(0, end).split(' ')[1] || '/'
+      const target = path.startsWith('/dopame-ent')
+        ? (enterpriseReady ? enterpriseSocket : bootSocket)
+        : (ready ? service : bootSocket)
+      next = connect(target)
+      for (const part of buffered) next.write(part)
+      buffered = []
+      client.pipe(next, { end: false })
+      next.pipe(client, { end: false })
+      next.on('end', () => client.end())
+      next.on('error', () => client.destroy())
+      client.on('error', () => next.destroy())
+      client.on('close', () => next.destroy())
+    })
+    client.on('error', () => { if (next) next.destroy() })
   })
   function fail(error) {
     if (stopping || failed) return
@@ -68,7 +95,7 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     if (stopping) return
     stopping = true
     gateway.close(); startup.close(); startup.closeAllConnections?.()
-    await group.stop()
+    await Promise.allSettled([group.stop(), enterprise?.close()])
   }
   process.once('SIGTERM', close)
   process.once('SIGINT', close)
@@ -89,7 +116,11 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     await waitFor(service, () => failed || stopping)
     startPostgrest()
     await waitFor(appEnv.TOOLJET_POSTGREST_SOCKET, () => failed || stopping)
+    state = '正在启动企业中心'
+    enterprise = await enterpriseService({ socket: enterpriseSocket, env: appEnv,
+      secret: secrets.SECRET_KEY_BASE, log: console.info })
+    enterpriseReady = true
     ready = true
-    console.info('[tooljet] ToolJet CE, PostgreSQL, Redis and PostgREST ready')
+    console.info('[tooljet] ToolJet CE, PostgreSQL, Redis, PostgREST 和企业中心已就绪')
   } catch (error) { fail(error) }
 }

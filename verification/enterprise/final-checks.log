@@ -1,0 +1,27 @@
+== bun run test ==
+  duration_ms: 6.754841
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 427.712639
+== acdev check ==
+ok: tooljet-for-dopame, app (acde.config.jsonc)
+ok: linux (session, desktop, standalone): every required capability is there
+== acdev build ==
+warning: app tooljet: its backend is 229 MB; is backend.files carrying only what it uses?
+acdev: built app tooljet into .acde (198 ms)
+== check-package ==
+Verified ToolJet, its three native services and the window bridge in /Users/terry/Documents/WebProjects/Dopame/app-tooljet-fangjixin/.acde
+== package markers ==
+   5 dopame-ent
+   5 offline_submissions
+   4 test-dependency
+   2 采购申请
+1

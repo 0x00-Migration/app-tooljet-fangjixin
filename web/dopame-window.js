@@ -37,6 +37,12 @@
   }, true)
 
   function mount() {
+    const enterprise = document.createElement('button')
+    enterprise.type = 'button'
+    enterprise.textContent = 'Enterprise Console'
+    enterprise.style.cssText = 'position:fixed;bottom:10px;right:150px;z-index:1100;border:1px solid #174ea6;border-radius:6px;background:#174ea6;color:#fff;padding:5px 10px;font:13px system-ui;cursor:pointer'
+    enterprise.onclick = () => { location.href = '/dopame-ent/' }
+
     const trigger = document.createElement('button')
     trigger.type = 'button'
     trigger.textContent = '打开已发布应用'
@@ -58,9 +64,11 @@
     function refresh() {
       const path = location.pathname
       const workspace = /^\/[\w-]+(?:\/(?:home|apps))?\/?$/.test(path)
-      trigger.hidden = !(path === '/' || workspace && !/^\/(setup|login|signup|onboarding)(?:\/|$)/.test(path))
+      const visible = path === '/' || workspace && !/^\/(setup|login|signup|onboarding)(?:\/|$)/.test(path)
+      trigger.hidden = !visible
+      enterprise.hidden = !visible
     }
-    document.body.append(trigger, dialog)
+    document.body.append(enterprise, trigger, dialog)
     refresh()
     window.addEventListener('popstate', refresh)
     for (const name of ['pushState', 'replaceState']) {

@@ -32,18 +32,18 @@ PATCHES = {
         # ServeStaticModule answers "/" with the client, but every other route falls through
         # to Nest's JSON 404. A reload, a deep link or a published link opened as a document
         # therefore replaces the app with {"message":"Not Found"}. Serve the shell for
-        # document requests; API and asset paths keep their own handlers.
+        # document requests; backend routes and static files keep their own handlers.
         ("appLogger.log(`Starting server on ${listen_addr}:${port}...`);",
-         """app.use((req, res, next) => {
+         r"""app.use((req, res, next) => {
             if (req.method !== 'GET' && req.method !== 'HEAD') return next();
             if (!(req.headers.accept || '').includes('text/html')) return next();
-            if (req.path.startsWith('/api') || req.path.startsWith('/assets')) return next();
+            const route = req.path.replace(/\/+$/, '');
+            if (!route || /^\/(api|assets|health|jobs|\.well-known)(\/|$)/i.test(route)) return next();
+            if (route.slice(route.lastIndexOf('/') + 1).includes('.')) return next();
             const file = require('node:path').join(__dirname, '../../../frontend/build/index.html');
-            const fs = require('node:fs');
-            if (!fs.existsSync(file)) return next();
-            res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-store');
-            res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(file));
+            res.sendFile(file, { cacheControl: false, headers: { 'Cache-Control': 'no-store' } }, error => {
+                if (error) next(error);
+            });
         });
         appLogger.log(`Starting server on ${listen_addr}:${port}...`);"""),
     ],
@@ -55,6 +55,10 @@ PATCHES = {
          'const organization_entity_1 = require("./organization.entity");\nlet OrganizationsAiFeature = class'),
     ],
     "server/dist/src/modules/app/loader.js": [
+        # Leave deep document routes to the filtered middleware. The default '*' render
+        # path also returns the app shell for unknown API and missing asset requests.
+        ("rootPath: (0, path_1.join)(__dirname, '../../../../../', 'frontend/build'),",
+         "renderPath: '/',\n                rootPath: (0, path_1.join)(__dirname, '../../../../../', 'frontend/build'),"),
         ("host: process.env.REDIS_HOST || 'localhost',", "path: process.env.TOOLJET_REDIS_SOCKET,"),
     ],
     "server/dist/src/modules/redis/service.js": [

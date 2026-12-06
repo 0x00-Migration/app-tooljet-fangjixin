@@ -1,0 +1,4 @@
+model {"name":"采购申请","status":"draft","version":2,"publishedVersion":1,"draftMetric":{"name":"已批准金额-草稿v2","unit":"USD","column":"approved_amount","aggregate":"avg"},"draftFields":10}
+unboundQuery {"metric":{"name":"已批准金额","unit":"CNY","aggregate":"sum","value":"12000.00"},"definitionVersion":1}
+boundQuery {"appId":"77f329bd-2851-4b6e-8f6d-02dab984bfb0","boundVersion":1,"metric":{"name":"已批准金额","unit":"CNY","aggregate":"sum","value":"12000.00"},"definitionVersion":1,"rows":3}
+boundQuery {"appId":"8b67c0dd-c4aa-4671-9bb4-2742feb63351","boundVersion":1,"metric":{"name":"已批准金额","unit":"CNY","aggregate":"sum","value":"12000.00"},"definitionVersion":1,"rows":3}
