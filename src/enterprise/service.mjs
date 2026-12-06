@@ -81,8 +81,9 @@ export async function enterpriseService({ socket, tooljetSocket, env, secret, li
         if (typeof slug !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(slug))
           throw Object.assign(new Error('Invalid published application link'), { status: 400 })
         const result = await pools.meta.query(`
-          SELECT a.id, v.id AS version_id FROM apps a JOIN app_versions v ON v.id=a.current_version_id
-           WHERE a.organization_id=$1 AND (a.slug=$2 OR v.slug=$2 OR a.id::text=$2) AND v.status='PUBLISHED'`,
+          SELECT a.id, v.id AS version_id
+            FROM apps a JOIN app_versions v ON v.id=a.current_version_id AND v.app_id=a.id
+           WHERE a.organization_id=$1 AND (a.slug=$2 OR v.slug=$2 OR a.id::text=$2)`,
           [actor.workspace, slug])
         if (!result.rowCount || !(await canOpenRelease(tooljetSocket, slug, req.headers.cookie, actor.workspace)))
           throw Object.assign(new Error('This published application is unavailable'), { status: 403 })

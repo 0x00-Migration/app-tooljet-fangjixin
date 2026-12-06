@@ -149,8 +149,8 @@ export function modelRoutes(pools, ensurePurchaseTable) {
       const { appId } = body || {}
       if (!appId) throw Object.assign(new Error('appId is required'), { status: 400 })
       const owned = await pools.meta.query(
-        `SELECT v.id FROM apps a JOIN app_versions v ON v.id=a.current_version_id
-          WHERE a.id=$1 AND a.organization_id=$2 AND v.status='PUBLISHED'`, [appId, workspace])
+        `SELECT v.id FROM apps a JOIN app_versions v ON v.id=a.current_version_id AND v.app_id=a.id
+          WHERE a.id=$1 AND a.organization_id=$2`, [appId, workspace])
       if (!owned.rowCount) throw Object.assign(new Error('App not found in workspace'), { status: 404 })
       const model = await pools.data.query(
         `SELECT * FROM dopame_ent.models WHERE id=$1 AND organization_id=$2 AND published_version IS NOT NULL`, [bind[1], workspace])

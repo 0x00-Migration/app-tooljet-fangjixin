@@ -106,10 +106,12 @@ test('the enterprise console is self contained and exposes all four feature tabs
 
 test('dependency preview uses the actual published and draft versions', async () => {
   const { dependencyRoutes } = await import('../src/enterprise/deps.mjs')
-  const base = { app_id: user, version_id: workspaceA, version_name: 'v1', status: 'PUBLISHED' }
+  const base = { app_id: user, version_id: workspaceA, version_name: 'v1', status: 'DRAFT' }
   const draft = { app_id: user, version_id: workspaceB, version_name: 'v2', status: 'DRAFT' }
   const meta = { query: async (sql, params) => {
-    if (sql.includes('a.current_version_id') && sql.includes('ORDER BY COALESCE')) return { rows: [base] }
+    if (sql.includes('a.current_version_id') && sql.includes('ORDER BY COALESCE')) {
+      return { rows: sql.includes("v.status='PUBLISHED'") ? [] : [base] }
+    }
     if (sql.includes('FROM app_versions v JOIN apps')) return { rows: [draft] }
     if (sql.includes('FROM data_sources')) return { rows: [{ id: user, kind: 'tooljetdb' }, { id: session, kind: 'restapi' }] }
     if (sql.includes('FROM internal_tables')) return { rows: [{ id: user, table_name: 'purchases' }] }
@@ -130,6 +132,27 @@ test('dependency preview uses the actual published and draft versions', async ()
   assert.deepEqual(result.impact.added, [])
   assert.deepEqual(result.impact.invalid, [])
   assert.equal(result.impact.needsReview[0].query, 'dynamic')
+})
+
+test('a CE release can be bound to a model while its version status is DRAFT', async () => {
+  const { modelRoutes } = await import('../src/enterprise/models.mjs')
+  const meta = { query: async (sql, params) => {
+    assert.match(sql, /v\.id=a\.current_version_id/)
+    assert.deepEqual(params, [user, workspaceA])
+    return sql.includes("v.status='PUBLISHED'")
+      ? { rowCount: 0, rows: [] }
+      : { rowCount: 1, rows: [{ id: workspaceB, status: 'DRAFT' }] }
+  } }
+  const data = { query: async (sql, params) => {
+    if (sql.includes('SELECT * FROM dopame_ent.models')) return { rowCount: 1, rows: [{ published_version: 1 }] }
+    assert.match(sql, /INSERT INTO dopame_ent\.app_model_bindings/)
+    assert.deepEqual(params.slice(2, 5), [user, workspaceB, 1])
+  } }
+  const result = await modelRoutes({ data, meta })(
+    { workspace: workspaceA, actor: { userId: user, canPublish: true } },
+    '/models/' + session + '/bind', 'POST', { appId: user },
+  )
+  assert.deepEqual(result, { boundVersion: 1 })
 })
 
 test('missing or malformed ToolJet authentication is reported as 401', async () => {

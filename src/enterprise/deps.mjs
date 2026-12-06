@@ -4,11 +4,13 @@
 const pendingPattern = /\{\{[^}]*\}\}/
 
 async function publishedApps(pools, workspace) {
+  // ToolJet CE records a release in apps.current_version_id and can leave
+  // app_versions.status as DRAFT. The pointer matches the published viewer.
   const result = await pools.meta.query(`
-    SELECT a.id AS app_id, v.id AS version_id, v.name AS version_name, v.status,
+    SELECT a.id AS app_id, v.id AS version_id, v.name AS version_name, 'PUBLISHED' AS status,
            COALESCE(v.app_name, a.name) AS app_name, v.published_at, a.slug
-      FROM apps a JOIN app_versions v ON v.id=a.current_version_id
-     WHERE a.organization_id=$1 AND v.status='PUBLISHED'
+      FROM apps a JOIN app_versions v ON v.id=a.current_version_id AND v.app_id=a.id
+     WHERE a.organization_id=$1
      ORDER BY COALESCE(v.app_name, a.name), v.name`, [workspace])
   return result.rows
 }
