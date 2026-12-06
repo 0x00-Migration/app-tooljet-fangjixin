@@ -30,7 +30,8 @@ python3 scripts/check-package.py
 
 - 让 Bun 运行原版 NestJS 服务端、TypeORM 迁移和数据源插件。编辑器和发布页面使用同一版本的 React 构建产物。构建脚本从官方 CE 镜像中读取锁定哈希的发布层，逐层校验并应用补丁。 [镜像锁定清单](scripts/tooljet-image.lock.json) · [打包脚本](scripts/prepare-tooljet.py)
 - 把 HTTP、Redis 和 PostgREST 的连接接到应用专属套接字。第一次启动时，从包内解压服务文件、创建本机密钥和数据库，再执行上游迁移。后续启动复用同一份数据。示例数据库只在首次初始化时导入。 [运行时补丁](patches/ce_runtime.py) · [服务启动](src/services.mjs) · [应用入口](server.ts)
-- **修正发布链接在浏览器直接打开时白屏的问题。** 上游 NestJS 的 `ServeStaticModule` 只映射 `/`，任何其他路径（如 `/applications/<id>`、`/star-hunter-workshop/database`）都返回 JSON 404，刷新发布页会白屏。构建时给 `server/dist/src/main.js` 加了一段 SPA 回退：对接受 `text/html` 的 `GET`/`HEAD` 请求，若路径不是 `/api` 或 `/assets`，就返回前端 `index.html`。`/api/*` 仍保持原有 JSON 404 行为。 [适配补丁](patches/ce_runtime.py)
+- 管理员与工作区初始化在本地保存。包内默认停用 ToolJet 遥测，并在初始化时跳过 ToolJet Hub 的订阅请求。 [运行时补丁](patches/ce_runtime.py)
+- **支持直接打开或刷新编辑器和发布链接。** 对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求返回 ToolJet 前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
 - 把数据源驱动改为用到时加载。发行包省去需要另外授权的 IBM DB2、SAP HANA 客户端，以及 Pyodide 的可选科学计算包。核心流程使用内置的 ToolJet Database。 [驱动补丁](patches/ce_runtime.py)
 - 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。窗口共用应用级后端，编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
 - 修正两个在桌面复验中遇到的问题。Dopame 在拖动预览绘制前收到放手事件时，编辑器用该事件的位置将组件对齐到画布网格。数据库模型先导出共享枚举，再载入相互引用的实体，使全新安装能按任一加载顺序执行迁移。 [适配补丁](patches/ce_runtime.py) · [模型加载回归测试](tests/migration-entities.test.mjs)

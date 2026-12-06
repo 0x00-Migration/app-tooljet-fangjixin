@@ -64,6 +64,12 @@ PATCHES = {
     "server/dist/src/modules/redis/service.js": [
         ("host: process.env.REDIS_HOST || 'localhost',", "path: process.env.TOOLJET_REDIS_SOCKET,"),
     ],
+    # Onboarding is local. Respect the same telemetry opt-out for the installer
+    # subscription while keeping the upstream onboarding database update.
+    "server/dist/src/modules/meta/util.service.js": [
+        ("async finishInstallation(params) {",
+         "async finishInstallation(params) {\n        if (this.configService.get('DISABLE_TOOLJET_TELEMETRY') === 'true') return;"),
+    ],
     "server/dist/src/modules/tooljet-db/services/postgrest-proxy.service.js": [
         ("proxyReqPathResolver: function (req)", "proxyReqOptDecorator: (opts) => ({ ...opts, socketPath: process.env.TOOLJET_POSTGREST_SOCKET }),\n            proxyReqPathResolver: function (req)"),
         ("(postgrestUrl, {\n                method,", "(postgrestUrl, {\n                request: (url, options, cb) => require('node:http').request(url, { ...options, socketPath: process.env.TOOLJET_POSTGREST_SOCKET }, cb),\n                method,"),
