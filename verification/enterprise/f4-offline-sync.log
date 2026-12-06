@@ -1,0 +1,7 @@
+failedSubmit {"requestNo":"OFF-EVID-1796536155459-1","status":503,"error":"Submit service temporarily unavailable"}
+failedSubmit {"requestNo":"OFF-EVID-1796536155459-2","status":503,"error":"Submit service temporarily unavailable"}
+synced {"requestNo":"OFF-EVID-1796536155459-1","duplicate":false,"status":"synced"}
+synced {"requestNo":"OFF-EVID-1796536155459-2","duplicate":false,"status":"synced"}
+lostConfirmationRetry {"clientSubmissionId":"off-evidence-1796536155459-1","duplicate":true,"status":"synced"}
+databaseCount {"requestNo":"OFF-EVID-1796536155459-1","queueRows":1,"businessRows":1}
+databaseCount {"requestNo":"OFF-EVID-1796536155459-2","queueRows":1,"businessRows":1}

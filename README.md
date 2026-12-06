@@ -6,13 +6,58 @@
 
 ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d69078372`。上游代码由 ToolJet 及其贡献者以 GNU AGPL v3 授权。可运行 `git submodule update --init --depth 1 upstream` 获取对应源码。 [上游源码](https://github.com/ToolJet/ToolJet/tree/1e72a29cc98fde832628eb7a69ef297d69078372) · [许可证](LICENSE) · [第三方声明](licenses/ToolJet-THIRD-PARTY-NOTICES)
 
-## 改了什么
+## 安装和启动
+
+本发行包是 acdev 构建的 `.acde` 应用目录，包含 ToolJet 前后端、PostgreSQL、Redis 和 PostgREST。
+
+1. 把发布包解压到要保留的位置。在解压后的应用目录内可以看到 `package.json`、`backend` 和 `web`。
+2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。当前测试镜像的「文件」无法打开用户包目录，安装需要使用终端。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
+3. 重新登录 Dopame 桌面，在 **应用**中选择 **ToolJet**。初次启动会解包并初始化内置数据库，页面显示启动进度。出现 **Set up your admin account** 后，按界面创建管理员和工作区。
+
+构建发行包时运行以下命令。
+
+```sh
+bun install --frozen-lockfile
+bun run test
+acdev check --platform linux
+acdev build
+python3 scripts/check-package.py
+```
+
+开发时可用 `acdev dev --headless` 快速检查单窗口。要检查已发布应用在第二个窗口中的行为，需要 Dopame 桌面会话；可以用 `acdev new <目录> --template desktop --id <id> --label "..." --yes` 建立开发桌面，再用 `acdev dev /工作目录 /桌面目录 --headless` 启动。
+
+## 改了什么（与上游的差异）
 
 - 让 Bun 运行原版 NestJS 服务端、TypeORM 迁移和数据源插件。编辑器和发布页面使用同一版本的 React 构建产物。构建脚本从官方 CE 镜像中读取锁定哈希的发布层，逐层校验并应用补丁。 [镜像锁定清单](scripts/tooljet-image.lock.json) · [打包脚本](scripts/prepare-tooljet.py)
-- 把 HTTP、Redis 和 PostgREST 的连接接到应用专属套接字。第一次启动时，从包内解压服务文件、创建本机密钥和数据库，再执行上游迁移。后续启动复用同一份数据。示例数据库只在首次初始化时导入。 [运行时补丁](patches/ce_runtime.py) · [服务启动](src/services.mjs) · [应用入口](server.ts)
+- 把 HTTP、Redis 和 PostgREST 的连接接到应用专属套接字。第一次启动时，从包内解压服务文件、创建本机密钥和数据库，再执行上游迁移。多个窗口共用同一份数据，由一个窗口持有数据库服务。关闭这个窗口时，仍打开的 ToolJet 窗口接手启动服务，期间可等服务就绪再提交。示例数据库只在首次初始化时导入。 [运行时补丁](patches/ce_runtime.py) · [服务启动](src/services.mjs) · [应用入口](server.ts)
+- 管理员与工作区初始化在本地保存。包内默认停用 ToolJet 遥测，并在初始化时跳过 ToolJet Hub 的订阅请求。 [运行时补丁](patches/ce_runtime.py)
+- **支持直接打开或刷新编辑器和发布链接。** 对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求返回 ToolJet 前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
 - 把数据源驱动改为用到时加载。发行包省去需要另外授权的 IBM DB2、SAP HANA 客户端，以及 Pyodide 的可选科学计算包。核心流程使用内置的 ToolJet Database。 [驱动补丁](patches/ce_runtime.py)
 - 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。窗口共用应用级后端，编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
 - 修正两个在桌面复验中遇到的问题。Dopame 在拖动预览绘制前收到放手事件时，编辑器用该事件的位置将组件对齐到画布网格。数据库模型先导出共享枚举，再载入相互引用的实体，使全新安装能按任一加载顺序执行迁移。 [适配补丁](patches/ce_runtime.py) · [模型加载回归测试](tests/migration-entities.test.mjs)
+- 修正启动页的错误分支：原 catch 里的分支永远不成立（状态元素始终存在），网络错误会无限重试；现在连续 3 次失败后显示中文错误并停止轮询。 [启动页](src/startup-page.mjs)
+- 新增随包交付的 **企业中心**。它在同一个 Dopame 应用窗口内从 `/dopame-ent/` 提供，复用 ToolJet 的登录 Cookie、工作区成员和角色表；网关按路径把 `/dopame-ent` 转到独立的企业服务，其余请求仍交给原版 ToolJet。企业状态保存在随包 PostgreSQL 的 `dopame_ent` schema，业务行写入真实的 ToolJet Database 表 `purchase_requests`，没有第二套用户系统。 [企业服务](src/enterprise/service.mjs) · [身份校验](src/enterprise/auth.mjs) · [网关路由](src/supervisor.mjs)
+
+## 企业中心
+
+登录 ToolJet 后，在工作区首页右下角选择 **Enterprise Console**。企业中心沿用 ToolJet 的账号、工作区和角色。
+
+| 页签 | 使用方式 |
+| --- | --- |
+| 数据模型 | 选择内置表，创建并发布模型。可为应用保存模型版本绑定。字段、筛选条件和指标通过模型查询接口读取。 |
+| 审批与待办 | 在采购申请中填写编号、金额和审批人。指定审批人可批准或退回自己的待办，申请人可查看状态和历史。采购记录保存在 `purchase_requests` 表中。 |
+| 应用依赖 | 查看当前已发布应用引用的数据源和内置表。在编辑器保存候选版本后，可以在这里预览依赖变化和待核对项。 |
+| 离线录入 | 在该页签的采购表单保存记录，同一浏览器配置中的队列在关窗后保留。重新连通后选择“同步全部”，并在 `purchase_requests` 表中核对同步结果。 |
+
+[企业中心实现](src/enterprise/)
+
+### 在已发布应用中使用
+
+在 ToolJet 编辑器添加 **Run JavaScript** 查询并将它绑定到组件。发布后，以有该应用访问权限的用户登录并运行查询。
+
+- **读取共享模型。** 在企业中心把已发布模型绑定到应用当前的发布版本。在应用里添加名为 `readModel` 的查询，使用 `return await window.DopameToolJet.readModel('模型 ID')`。表格的 **Table data** 可绑定到 `{{queries.readModel.data?.rows || []}}`。指标值在 `queries.readModel.data.metric.value` 中。应用重新发布后，在企业中心为新版本保存绑定。
+- **提交人工审批。** 把表单的提交事件绑定到使用 `return await window.DopameToolJet.submitForApproval(components.form1.data)` 的查询。表单数据应包含 `requestNo`、`amount` 和管理员的 `approverId`，也可包含 `note`、`currency`。指定审批人在企业中心处理待办。
+- **离线录入。** 添加页面加载查询 `return await window.DopameToolJet.pendingPurchases()`，首次连通时建立当前账号与应用的队列。表单的提交查询使用 `return await window.DopameToolJet.saveOffline(components.form1.data)`，另加同步按钮运行 `return await window.DopameToolJet.syncOffline()`。配置 `requestNo`、`amount`、可选 `note` 和 `currency` 字段。将查询返回的 `pending`、`synced` 或 `needs_attention` 状态显示在页面上。一个表单应只绑定一条写入路径。
 
 ## 服务
 
@@ -25,48 +70,82 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 
 套接字位于 `$ACDE_APP_SOCKETS`，数据库、密钥和缓存位于 `$ACDE_APP_DATA`。三个原生服务都由应用启动，首次运行也从包内取文件。构建机使用 Bun 1.4.5、Python 3.10 或更新版本、Node.js、curl、GNU make、C 编译器、tar 和 acdev 1.2.3。
 
-在 Linux x86_64 的仓库根目录执行以下命令。第一次安装构建依赖时会下载并校验固定的上游发行文件，之后可复用 `.build/cache`。
+## 创建和使用表单
 
-```sh
-bun install --frozen-lockfile
-bun run test
-acdev check --platform linux
-acdev build
-python3 scripts/check-package.py
-```
+### 1. 创建管理员和工作区
 
-核对单个窗口时可运行 `acdev dev`。核对发布和跨窗口读写时，启动含应用列表的桌面会话，再从桌面打开 **ToolJet**。已有 Dopame 桌面包的机器运行 `acdev dev --desktop dopame`。也可以用 acdev 自带的桌面模板在 Linux 开发机上复验。
+在全新安装的首屏填写姓名、邮箱和密码，点 **Sign up**。输入工作区名称并点 **Continue**。若进入 **Sign in**，用刚创建的管理员登录。从工作区的 **My App → Edit** 打开第一个应用。
 
-```sh
-acdev new ../tooljet-test-desktop --template desktop --pm bun --yes
-acdev dev --desktop ../tooljet-test-desktop
-```
+### 2. 拖组件搭表单（Form 字段）
 
-要在空数据目录复验首次安装、创建管理员和工作区、拖放两个组件并读回保存结果，可运行 `acdev test e2e/workspace.e2e.ts --workers 1 --timeout 1000000`。首次启动需要解压发行文件并运行上游数据库迁移。 [桌面用例](e2e/workspace.e2e.ts)
+打开左侧 **Components** 面板，从 Rocket 2.0 组件库把 **Form** 和 **Data Table** 拖到画布上。选中表单，在 Properties 面板检查：
 
-## 核心功能怎么验
+- **Title**：`Contact us`
+- **Fields**（JSON 数组）：`name`（text，必填）、`email`（email，必填）、`topic`（select）、`message`（textarea）
+- **Submit button**：`Submit`；**Show reset button** 打开
 
-1. **创建管理员和工作区。** 在全新安装的首屏填写姓名、邮箱和密码，点 **Sign up**。输入工作区名称并点 **Continue**。若进入 **Sign in**，用刚创建的管理员登录。从工作区的 **My App → Edit** 打开第一个应用，稍后也能从同一入口继续编辑。
-2. **拖组件搭表单。** 打开 **Components**，从 Rocket 2.0 组件库把 **Form** 和 **Data Table** 拖到画布上。将表单的一个文本字段命名为 `message`。重新打开编辑器，可以看到已经保存的两个组件。
-3. **写入内置表并查到记录。** 在工作区侧栏的 **Database** 点 **Create new table**，建表 `workshop_submissions`，保留自增主键 `id`，添加 `varchar` 列 `message`。在编辑器新建两个 **ToolJet Database** 查询，分别命名为 `saveSubmission` 和 `listSubmissions`。前者用 **Create row** 把 `message` 绑定到 `{{components.form1.data.message}}`，后者用 **List rows** 读同一张表。让表单的 **On submit** 运行写入查询，查询成功后运行读取查询。表格的 **Data** 绑定到 `{{queries.listSubmissions.data || []}}`，并在页面加载时运行读取查询。打开 **Preview**，填写一个唯一值后提交。表格显示带有自增 ID 的新行，刷新 **Database** 页面也能查到。
-4. **发布后在另一窗口使用。** 在版本菜单中发布当前版本，复制发布链接。回到工作区首页，点 **打开已发布应用**，粘贴链接并打开。保留原窗口，在发布窗口提交另一个唯一值。刷新原工作区中的数据库表，可以查到第二条记录。第一次验证时保持两个窗口登录同一工作区。 [赛事清单](https://0x00.community/zh-CN/events/star-hunter/projects/#sh-006)
+关闭 Properties 面板后重新打开编辑器，两个组件都还在画布上。
 
-2026 年 12 月 4 日在 Linux 上用 Chromium 实测。通过界面创建了管理员、工作区和数据库表，拖入两个组件，通过 ToolJet 自身的 API 绑定查询和事件并发布。预览表单和单独打开的发布页面各写入一行。刷新原数据库窗口后，两条记录的 ID 分别为 1 和 2。 [发布页面](verification/browser-published.png) · [数据库记录](verification/browser-database.png)
+### 3. 建表、写入并查到记录（查询与事件绑定）
 
-在空数据目录运行桌面端到端用例，完成管理员注册、工作区创建和登录，从 Rocket 2.0 面板拖入 Form 和 Data Table，ToolJet 服务端读回了 `form1` 和 `datatable1`。另一次桌面复验中，重启应用并从工作区重新打开编辑器，两个组件都在画布上。 [桌面用例](e2e/workspace.e2e.ts) · [桌面编辑器](verification/dopame-editor.png)
+在工作区侧栏的 **Database** 点 **Create new table**，建表 `workshop_submissions`：保留自增主键 `id`，添加 `varchar` 列 `message`。
 
-在 Dopame 的原版 **Database** 界面另建 `dopame_desktop_notes`，添加 `varchar` 类型的 `message` 列。通过 **Add new data** 写入 `native-database-form`，表格中 ID 为 1 的 `message` 单元格读回了相同的文本。
+在编辑器新建两个 **ToolJet Database** 查询：
 
-双窗口复验使用 acdev 1.2.3 的 Linux 桌面会话。先正常关停 Chromium 测试使用的 ToolJet 服务，把数据复制到独立的测试目录，再从桌面打开 ToolJet。工作区原窗口保持打开，从首页按钮打开发布版，在第二个 ToolJet 窗口提交表单。两次独立启动分别写入 ID 为 3 和 4 的记录。最终发行包的发布页和原窗口的内置数据库都显示了 ID 为 4 的 `dopame-window-mx7vvl3t`。 [桌面发布窗口](verification/dopame-published.png) · [原窗口的数据库](verification/dopame-database.png)
+- `saveSubmission`：**Create row**，表 `workshop_submissions`，`message` 绑定到 `{{components.form1.data.message}}`；Settings → `Event #1 Query Success` → `Run query` → `listSubmissions`
+- `listSubmissions`：**List rows**，同一张表；Settings → 打开 **Run this query on application load**
 
-## 新功能
+在表单的 **Events** 添加 **On submit → Run query → saveSubmission**。在表单中填写 Name、Email、Message，点 **Submit**。表单的 On submit 运行 `saveSubmission`，成功后运行 `listSubmissions`，Data Table 随即显示新行。
 
-工作区首页的“打开已发布应用”按钮接受本机 ToolJet 的发布链接。启动器会新建一个 ToolJet 窗口并将路径交给它，两个窗口共享后端。可用上面第四步复验。 [新窗口请求](acde.config.jsonc) · [页面处理](web/dopame-window.js)
+### 4. Data Table 列配置
+
+选中 Data Table，在 Properties 面板：
+
+- **Table data**：`{{queries.listSubmissions.data}}`
+- **Columns**：删除默认的 `Column 1`，点 **Add column**，将 **Column name** 设为 `Message`，**Key (data field)** 设为 `message`
+- **Row id field**：`id`
+- **Search box / Column sorting / Filter button** 均打开
+
+Data Table 的 `Message` 列会显示表单写入的记录。
+
+### 5. 发布和第二个窗口打开
+
+在编辑器顶部的版本菜单里：
+
+1. 点 **Save version**，填版本名（如 `v1`）和描述，保存。
+2. **必须再点版本菜单里的 `Release` 按钮，并在确认框点 `Yes`。** 只保存版本不会设置 `currentVersionId`，此时打开发布页会卡在 Loading 并循环报错（见“已知问题”）。
+3. 回到工作区首页，点 **打开已发布应用**，填入发布链接 `/applications/<app-id>`，会在第二个 ToolJet 窗口打开。
+
+在第二个窗口填表单并提交，回到原窗口，重新运行 `listSubmissions`，可以看到第二个窗口写入的记录。
+
+> 说明：组件在画布上重叠时，位于下层的组件按钮会被上层组件遮住而无法点击。拖动画布组件调整位置后即可操作，这与发布页无关。
+
+## 保存与恢复
+
+应用配置、发布状态和表数据保存在应用数据目录中。关闭所有 ToolJet 窗口并重新启动后，可在同一工作区、应用编辑器和数据库页检查数据。要核对最近的发布版本，从首页重新打开该发布链接。
+
+## 已知问题
+
+- 从版本菜单选择 **Release** 并确认后再打开发布链接。直接打开未发布的应用可能停留在 Loading。
+- 第二个窗口需要 Dopame 桌面会话。独立开发会话的 `apps.open` 会返回 `501 unsupported`。
+- 重叠的画布组件可能遮挡按钮，可以在编辑器中拖动组件调整位置。
+- CE 原版的 `GET /api/custom-styles/app` 可能返回 `500 Method not implemented`；该接口用于自定义样式。
+- 系统缺少中文字体时，企业中心和用户输入的中文字可能显示为方框。
+- 模型绑定和待办管理位于企业中心。发布页通过上面的 Run JavaScript 查询使用这些能力。
+- 人工审批页面支持单个指定审批人。可视化流程编排、会签和定时节点未随包提供。
+- 发布前预览读取已经保存的版本。动态表达式需要人工核对。
+- 离线队列与本机浏览器配置、账号和应用关联。清除站点存储会删除待上传的记录。首次打开尚未缓存的发布页需要连接，才能加载页面和登录状态。
 
 ## 总管
 
-注册和工作区表单使用上游的按钮与输入框。“打开已发布应用”提供有名称的按钮、带标签的输入框和状态提示。应用声明了供自身窗口使用的 `open-published` 请求。本次提交的验收入口是页面操作。 [配置](acde.config.jsonc)
+先在 Dopame 桌面打开 ToolJet 并登录。注册和工作区表单使用上游的按钮与输入框。“打开已发布应用”提供有名称的按钮、带标签的输入框和状态提示。
 
-## AI 工具
+| 动作 | 作用 |
+| --- | --- |
+| `workspace-status` | 查看当前登录工作区的 ID。 |
+| `inspect-app-draft` | 按应用 ID 查看当前编辑版本、页面 ID 和组件名称。应用 ID 可从编辑器地址中的 `/apps/<id>` 取得。 |
+| `add-message-form` | 在指定编辑版本和页面添加带必填 Message 字段的 Rocket 2.0 表单，并返回已保存组件 ID。在编辑器重新打开页面后可见。可在编辑器中为提交事件绑定所需查询。 |
+| `create-message-table`、`add-table-message`、`find-table-message` | 创建含 `id` 和 `message` 的内置表，按表 ID 写入消息，并按返回的行 ID 读回。也可从工作区的 **Database** 打开表查看。 |
+| `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。新窗口仍在启动时，返回实例 ID 和 `starting`。 |
 
-使用 OpenAI Codex 辅助核对上游与赛事规则、编写迁移补丁和执行验证。使用 Playwright 检查真实 ToolJet 界面，使用 acdev 检查和打包。 [官方认领回执](https://github.com/0x00-Migration/enroll/issues/195#issuecomment-7384318833)
+动作使用当前窗口的登录会话，请求由 ToolJet 原有的工作区权限校验处理。写入和发布受 Dopame 的动作审批约束。 [配置](acde.config.jsonc)

@@ -1,24 +1,13 @@
 import { createServer as httpServer } from 'node:http'
-import { connect, createServer } from 'node:net'
-import { mkdir, unlink } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { databases, processes } from './services.mjs'
 import { installationSecrets, unpack } from './installation.mjs'
 import { startupPage } from './startup-page.mjs'
+import { enterpriseService } from './enterprise/service.mjs'
+import { listen, probe, relay, tryServiceLease } from './window-backend.mjs'
 
-function probe(path) {
-  return new Promise((resolve, reject) => {
-    const socket = connect(path)
-    socket.once('connect', () => { socket.destroy(); resolve(true) })
-    socket.once('error', e => ['ENOENT', 'ECONNREFUSED'].includes(e.code) ? resolve(false) : reject(e))
-  })
-}
-async function listen(server, path) {
-  if (await probe(path)) throw new Error('Socket already in use: ' + path)
-  await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error })
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(path, resolve) })
-}
 async function waitFor(path, stopped) {
   const deadline = Date.now() + 180000
   while (!stopped() && Date.now() < deadline) {
@@ -32,31 +21,40 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
   await mkdir(sockets, { mode: 0o700, recursive: true })
   const bootSocket = join(sockets, 'start.sock')
   const service = join(sockets, 'tooljet.sock')
+  const enterpriseSocket = join(sockets, 'enterprise.sock')
+  const sharedDir = join(data, '.service')
+  await mkdir(sharedDir, { mode: 0o700, recursive: true })
+  const sharedSocket = join(sharedDir, 's.sock')
+  const leasePath = join(sharedDir, 'lock')
   let state = '正在准备 ToolJet 社区版文件'
   let ready = false
+  let enterpriseReady = false
+  let enterpriseFailed = false
   let failed = false
   let stopping = false
+  let enterprise
+  let lease
+  let shared
   const group = processes(fail)
   const startup = httpServer((req, res) => {
+    const enterpriseRoute = /^\/dopame-ent(?:[/?]|$)/.test(req.url)
+    const status = enterpriseRoute && ready
+      ? { state: enterpriseFailed ? '企业中心无法启动，请关闭并重新打开 ToolJet。' : '正在启动企业中心', failed: enterpriseFailed }
+      : { state, failed }
     const page = (req.headers.accept || '').includes('text/html')
     res.setHeader('Cache-Control', 'no-store')
     if (!page) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2', Connection: 'close' })
-      return res.end(JSON.stringify({ state, failed }))
+      return res.end(JSON.stringify(status))
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' })
-    res.end(startupPage(state))
+    res.end(startupPage(status.state))
   })
-  // The compositor may half-close its request before the upstream response arrives.
-  const gateway = createServer({ allowHalfOpen: true }, client => {
-    const next = connect(ready ? service : bootSocket)
-    client.pipe(next, { end: false })
-    next.pipe(client, { end: false })
-    next.on('end', () => client.end())
-    next.on('error', () => client.destroy())
-    client.on('error', () => next.destroy())
-    client.on('close', () => next.destroy())
-  })
+  function route(path) {
+    if (/^\/dopame-ent(?:[/?]|$)/.test(path)) return enterpriseReady ? enterpriseSocket : bootSocket
+    return ready ? service : bootSocket
+  }
+  const gateway = relay(path => lease ? route(path) : sharedSocket, bootSocket)
   function fail(error) {
     if (stopping || failed) return
     failed = true; ready = false
@@ -68,13 +66,28 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     if (stopping) return
     stopping = true
     gateway.close(); startup.close(); startup.closeAllConnections?.()
-    await group.stop()
+    shared?.close()
+    await Promise.allSettled([group.stop(), enterprise?.close()])
+    await lease?.close()
   }
   process.once('SIGTERM', close)
   process.once('SIGINT', close)
-  await listen(gateway, join(sockets, port + '.sock'))
   await listen(startup, bootSocket)
+  await listen(gateway, join(sockets, port + '.sock'))
   try {
+    // acdes gives each window a private backend and socket namespace. Only the
+    // window holding the installation lease may start services against its data.
+    while (!stopping) {
+      const acquired = await probe(sharedSocket) ? null : await tryServiceLease(leasePath)
+      if (stopping) { await acquired?.close(); return }
+      if (acquired) { lease = acquired; break }
+      state = '正在连接已开启的 ToolJet 工作区'
+      await delay(1200)
+    }
+    if (stopping) return
+    state = '正在准备 ToolJet 社区版文件'
+    shared = relay(route)
+    await listen(shared, sharedSocket)
     const [base, native] = await Promise.all([unpack(runtime, data), unpack(runtime, data, 'native')])
     if (stopping) return
     const secrets = await installationSecrets(data)
@@ -90,6 +103,15 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     startPostgrest()
     await waitFor(appEnv.TOOLJET_POSTGREST_SOCKET, () => failed || stopping)
     ready = true
-    console.info('[tooljet] ToolJet CE, PostgreSQL, Redis and PostgREST ready')
+    console.info('[tooljet] ToolJet CE, PostgreSQL, Redis and PostgREST are ready')
+    try {
+      enterprise = await enterpriseService({ socket: enterpriseSocket, tooljetSocket: service, env: appEnv,
+        secret: secrets.SECRET_KEY_BASE, listen, log: console.info })
+      if (stopping || failed) await enterprise.close()
+      else enterpriseReady = true
+    } catch (error) {
+      enterpriseFailed = true
+      console.error('[enterprise] startup failed', error)
+    }
   } catch (error) { fail(error) }
 }

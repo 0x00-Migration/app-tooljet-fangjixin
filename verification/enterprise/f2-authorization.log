@@ -1,0 +1,6 @@
+viewerSession 200 "ok"
+viewerPublish 403 "Workspace admin or builder required"
+viewerTestInvalid 403 "Workspace admin required"
+viewerApprove 403 "This approval is assigned to another user"
+malformedSession 401 "Invalid session payload"
+otherWorkspace 403 "Not a workspace member"

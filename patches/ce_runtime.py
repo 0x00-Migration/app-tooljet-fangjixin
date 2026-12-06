@@ -29,6 +29,23 @@ PATCHES = {
     ],
     "server/dist/src/main.js": [
         ("app.listen(port, listen_addr,", "app.listen(process.env.TOOLJET_HTTP_SOCKET,"),
+        # ServeStaticModule answers "/" with the client, but every other route falls through
+        # to Nest's JSON 404. A reload, a deep link or a published link opened as a document
+        # therefore replaces the app with {"message":"Not Found"}. Serve the shell for
+        # document requests; backend routes and static files keep their own handlers.
+        ("appLogger.log(`Starting server on ${listen_addr}:${port}...`);",
+         r"""app.use((req, res, next) => {
+            if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+            if (!(req.headers.accept || '').includes('text/html')) return next();
+            const route = req.path.replace(/\/+$/, '');
+            if (!route || /^\/(api|assets|health|jobs|\.well-known)(\/|$)/i.test(route)) return next();
+            if (route.slice(route.lastIndexOf('/') + 1).includes('.')) return next();
+            const file = require('node:path').join(__dirname, '../../../frontend/build/index.html');
+            res.sendFile(file, { cacheControl: false, headers: { 'Cache-Control': 'no-store' } }, error => {
+                if (error) next(error);
+            });
+        });
+        appLogger.log(`Starting server on ${listen_addr}:${port}...`);"""),
     ],
     # Organization also imports the credit history entity. Export the shared enum
     # before entering this cycle so TypeORM sees every value in either load order.
@@ -38,10 +55,20 @@ PATCHES = {
          'const organization_entity_1 = require("./organization.entity");\nlet OrganizationsAiFeature = class'),
     ],
     "server/dist/src/modules/app/loader.js": [
+        # Leave deep document routes to the filtered middleware. The default '*' render
+        # path also returns the app shell for unknown API and missing asset requests.
+        ("rootPath: (0, path_1.join)(__dirname, '../../../../../', 'frontend/build'),",
+         "renderPath: '/',\n                rootPath: (0, path_1.join)(__dirname, '../../../../../', 'frontend/build'),"),
         ("host: process.env.REDIS_HOST || 'localhost',", "path: process.env.TOOLJET_REDIS_SOCKET,"),
     ],
     "server/dist/src/modules/redis/service.js": [
         ("host: process.env.REDIS_HOST || 'localhost',", "path: process.env.TOOLJET_REDIS_SOCKET,"),
+    ],
+    # Onboarding is local. Respect the same telemetry opt-out for the installer
+    # subscription while keeping the upstream onboarding database update.
+    "server/dist/src/modules/meta/util.service.js": [
+        ("async finishInstallation(params) {",
+         "async finishInstallation(params) {\n        if (this.configService.get('DISABLE_TOOLJET_TELEMETRY') === 'true') return;"),
     ],
     "server/dist/src/modules/tooljet-db/services/postgrest-proxy.service.js": [
         ("proxyReqPathResolver: function (req)", "proxyReqOptDecorator: (opts) => ({ ...opts, socketPath: process.env.TOOLJET_POSTGREST_SOCKET }),\n            proxyReqPathResolver: function (req)"),

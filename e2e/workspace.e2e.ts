@@ -18,6 +18,26 @@ test('creates a workspace and saves dragged form components in Dopame', { timeou
   }
   const name = window.getByPlaceholder('Enter your name')
   await waitForPage([name], 720000, 'ToolJet admin setup opens after first installation')
+  const [workspaceRoute, releaseRoute, healthRoute, apiRoute] = await window.evaluate<{
+    status: number
+    type: string
+  }[]>(`Promise.all([
+    ['/api-team/database', 'GET'],
+    ['/applications/test-app', 'HEAD'],
+    ['/health', 'GET'],
+    ['/api/missing', 'GET'],
+  ].map(async ([path, method]) => {
+    const response = await fetch(path, { method, headers: { Accept: 'text/html' } })
+    return { status: response.status, type: response.headers.get('content-type') || '' }
+  }))`)
+  expect(workspaceRoute.status).toBe(200)
+  expect(workspaceRoute.type).toContain('text/html')
+  expect(releaseRoute.status).toBe(200)
+  expect(releaseRoute.type).toContain('text/html')
+  expect(healthRoute.status).toBe(200)
+  expect(healthRoute.type).not.toContain('text/html')
+  expect(apiRoute.status).toBe(404)
+  expect(apiRoute.type).toContain('application/json')
   const email = 'review-' + randomUUID() + '@example.test'
   const password = 'Tj!9' + randomUUID()
   await name.fill('ToolJet Reviewer')
