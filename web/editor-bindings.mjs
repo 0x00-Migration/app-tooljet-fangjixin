@@ -8,9 +8,10 @@ export function mountEditorBindings(button, open) {
   dialog.setAttribute('aria-labelledby', 'tooljet-binding-title')
   dialog.style.cssText = 'width:min(27rem,90vw);border:1px solid #bac4d0;border-radius:8px;padding:20px;color:#263247;font:14px system-ui'
   dialog.innerHTML = '<h2 id="tooljet-binding-title">连接表单与数据表</h2>' +
-    '<fieldset style="display:grid;gap:.7em;border:none;padding:0"><label>页面 <select name="page"></select></label>' +
-    '<label>表单组件 <select name="form"></select></label><label>表格组件 <select name="grid"></select></label>' +
-    '<label>内置数据表 <select name="table"></select></label>' +
+    '<fieldset style="display:grid;gap:.7em;border:none;padding:0"><div><label for="tj-binding-page">页面</label> <select id="tj-binding-page" name="page"></select></div>' +
+    '<div><label for="tj-binding-form">表单组件</label> <select id="tj-binding-form" name="form"></select></div>' +
+    '<div><label for="tj-binding-grid">表格组件</label> <select id="tj-binding-grid" name="grid"></select></div>' +
+    '<div><label for="tj-binding-table">内置数据表</label> <select id="tj-binding-table" name="table"></select></div>' +
     '<details><summary>新建内置数据表</summary><label>新表名称 <input name="newTable" maxlength="32"></label> <button type="button" data-create>创建数据表</button></details>' +
     '<p>表单需含 message 字段。连接会将所选表格的数据源和列设为这张表的 ID、Message，并在提交后刷新。</p>' +
     '<button type="button" data-save>保存表单绑定</button></fieldset>' +
