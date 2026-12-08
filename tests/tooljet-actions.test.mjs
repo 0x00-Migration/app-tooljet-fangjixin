@@ -65,6 +65,69 @@ test('database actions write and read a row in the active workspace', async () =
   assert.deepEqual(await action('find-table-message', { tableId, rowId: 3 }), added)
 })
 
+test('a database write refused by the startup handler resumes once after the service is ready', async () => {
+  const writes = []
+  let attempts = 0
+  const action = runActions(async (url, request) => {
+    if (url === '/api/session') return Response.json({ current_organization_id: workspaceId })
+    if (url === '/api/app-environments') return Response.json({ environments: [{ id: environmentId, priority: 1 }] })
+    assert.equal(request.method, 'POST')
+    assert.equal(request.credentials, 'same-origin')
+    assert.equal(request.headers['tj-workspace-id'], workspaceId)
+    const { message } = JSON.parse(request.body)
+    assert.equal(message, 'owner-transfer')
+    if (++attempts === 1) {
+      return Response.json({ state: 'starting' }, { status: 503, headers: { 'X-ToolJet-Readiness': 'starting', 'Retry-After': '0' } })
+    }
+    writes.push({ id: 1, message })
+    return Response.json(writes, { status: 201 })
+  })
+  const result = await action('add-table-message', { tableId, message: 'owner-transfer' })
+  assert.deepEqual(result, { ok: true, output: { id: 1, message: 'owner-transfer' } })
+  assert.equal(attempts, 2)
+  assert.equal(writes.length, 1)
+})
+
+test('a 503 after a database write reached ToolJet never replays the mutation', async () => {
+  let writes = 0
+  const action = runActions(async (url, request) => {
+    if (url === '/api/session') return Response.json({ current_organization_id: workspaceId })
+    if (url === '/api/app-environments') return Response.json({ environments: [{ id: environmentId, priority: 1 }] })
+    assert.equal(request.method, 'POST')
+    writes++
+    return new Response('upstream unavailable', { status: 503, headers: { 'Retry-After': '0' } })
+  })
+  const result = await action('add-table-message', { tableId, message: 'already-dispatched' })
+  assert.equal(result.error.code, 'tooljet_error')
+  assert.equal(writes, 1)
+})
+
+test('an action waiting for startup honours cancellation before retrying its session read', async () => {
+  const handlers = new Map()
+  const controller = new AbortController()
+  let attempts = 0
+  installToolJetActions({ handle: (name, handler) => handlers.set(name, handler) }, null, async () => {
+    attempts++
+    setTimeout(() => controller.abort(), 15)
+    return new Response(null, { status: 503, headers: { 'X-ToolJet-Readiness': 'starting', 'Retry-After': '2' } })
+  })
+  const result = await handlers.get('workspace-status')({}, { signal: controller.signal })
+  assert.equal(result.error.code, 'cancelled')
+  assert.equal(attempts, 1)
+})
+
+test('a failed startup is reported immediately with instructions for recovery', async () => {
+  let attempts = 0
+  const action = runActions(async () => {
+    attempts++
+    return Response.json({ failed: true }, { status: 503, headers: { 'X-ToolJet-Readiness': 'failed' } })
+  })
+  const result = await action('workspace-status')
+  assert.equal(result.error.code, 'tooljet_unavailable')
+  assert.match(result.error.message, /reopen/i)
+  assert.equal(attempts, 1)
+})
+
 test('publishing confirms the actual released version before a native window can open', async () => {
   let published = false
   let opened = { window: 42 }

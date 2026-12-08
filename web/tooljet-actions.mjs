@@ -25,6 +25,21 @@ function invalidResult(message) {
   return new ToolJetActionError('unexpected_result', message)
 }
 
+function waitForStartup(milliseconds, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, milliseconds)
+    function cancel() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
 function newComponentId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6] & 15) | 64
@@ -39,9 +54,28 @@ export function createToolJetOperations(open, request = globalThis.fetch.bind(gl
     const headers = {}
     if (workspaceId) headers['tj-workspace-id'] = workspaceId
     if (body) headers['Content-Type'] = 'application/json'
-    const response = await request('/api' + path, {
+    const options = {
       method, headers, credentials: 'same-origin', signal, body: body && JSON.stringify(body),
-    })
+    }
+    const deadline = Date.now() + 15 * 60_000
+    let response = await request('/api' + path, options)
+    while (response.status === 503) {
+      const readiness = response.headers.get('X-ToolJet-Readiness')
+      if (readiness === 'failed') {
+        await response.body?.cancel()
+        throw new ToolJetActionError('tooljet_unavailable', 'ToolJet failed to start. Reopen the application and check its backend log.')
+      }
+      // A proxy or upstream error can arrive after a write has committed.
+      if (readiness !== 'starting') break
+      const seconds = Number.parseInt(response.headers.get('Retry-After'), 10)
+      const delay = Number.isFinite(seconds) ? Math.max(250, Math.min(seconds * 1000, 10_000)) : 2000
+      await response.body?.cancel()
+      if (Date.now() + delay > deadline) {
+        throw new ToolJetActionError('tooljet_unavailable', 'ToolJet is still starting. Check the application state before continuing.')
+      }
+      await waitForStartup(delay, signal)
+      response = await request('/api' + path, options)
+    }
     if (!response.ok) {
       if (response.status === 401 || path.split('?')[0] === '/session' && response.status === 403) {
         throw new ToolJetActionError('sign_in_required', 'Sign in to ToolJet before using this action.')

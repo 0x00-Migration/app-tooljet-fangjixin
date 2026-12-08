@@ -45,7 +45,11 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     const page = (req.headers.accept || '').includes('text/html')
     res.setHeader('Cache-Control', 'no-store')
     if (!page) {
-      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2', Connection: 'close' })
+      // Only this handler can confirm that the request never reached ToolJet.
+      res.writeHead(503, {
+        'Content-Type': 'application/json', 'Retry-After': '2', Connection: 'close',
+        'X-ToolJet-Readiness': status.failed ? 'failed' : 'starting',
+      })
       return res.end(JSON.stringify(status))
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' })

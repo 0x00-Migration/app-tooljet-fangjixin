@@ -35,7 +35,7 @@ python3 scripts/check-package.py
 - 管理员与工作区初始化在本地保存。包内默认停用 ToolJet 遥测，并在初始化时跳过 ToolJet Hub 的订阅请求。 [运行时补丁](patches/ce_runtime.py)
 - **支持直接打开或刷新编辑器和发布链接。** 首次开户完成后在同一个窗口打开默认应用。对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求，从安装目录读取固定的前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
 - 把数据源驱动改为用到时加载。发行包省去需要另外授权的 IBM DB2、SAP HANA 客户端，以及 Pyodide 的可选科学计算包。核心流程使用内置的 ToolJet Database。 [驱动补丁](patches/ce_runtime.py)
-- 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。窗口共用应用级后端，编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
+- 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。同时打开的窗口使用同一份数据库。编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
 - 修正两个在桌面复验中遇到的问题。Dopame 在拖动预览绘制前收到放手事件时，编辑器用该事件的位置将组件对齐到画布网格。数据库模型先导出共享枚举，再载入相互引用的实体，使全新安装能按任一加载顺序执行迁移。 [适配补丁](patches/ce_runtime.py) · [模型加载回归测试](tests/migration-entities.test.mjs)
 - 修正启动页的错误分支：原 catch 里的分支永远不成立（状态元素始终存在），网络错误会无限重试；现在连续 3 次失败后显示中文错误并停止轮询。 [启动页](src/startup-page.mjs)
 - 新增随包交付的 **企业中心**。它在同一个 Dopame 应用窗口内从 `/dopame-ent/` 提供，复用 ToolJet 的登录 Cookie、工作区成员和角色表；网关按路径把 `/dopame-ent` 转到独立的企业服务，其余请求仍交给原版 ToolJet。企业状态保存在随包 PostgreSQL 的 `dopame_ent` schema，业务行写入真实的 ToolJet Database 表 `purchase_requests`，没有第二套用户系统。 [企业服务](src/enterprise/service.mjs) · [身份校验](src/enterprise/auth.mjs) · [网关路由](src/supervisor.mjs)
@@ -131,6 +131,7 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 - 发布页使用社区版随包提供的样式。此版本的上游服务尚未实现工作区自定义 CSS。
 - 从版本菜单选择 **Release** 并确认后再打开发布链接。直接打开未发布的应用可能停留在 Loading。
 - 第二个窗口需要 Dopame 桌面会话。独立开发会话的 `apps.open` 会返回 `501 unsupported`。
+- 在 Dopame OS 中关闭承载数据库服务的窗口，其他已打开的窗口需要等待服务重新启动。在这段时间里，编辑器可能显示 HTTP 503。总管动作遇到应用明确报告服务正在启动时会等待，取消动作会结束等待。若提交表单时遇到错误，待服务恢复后先在数据库中核对记录，再决定是否重填。 [原生桌面复现](https://github.com/0x00-Community/acdev/issues/58#issuecomment-7529437846)
 - 测试虚拟机偶尔没能显示系统已经启动的窗口。先从桌面的任务概览检查 ToolJet 窗口，再从应用启动器或工作区的 **打开已发布应用** 重试。
 - CE 原版的 `GET /api/custom-styles/app` 可能返回 `500 Method not implemented`；该接口用于自定义样式。
 - 系统缺少中文字体时，企业中心和用户输入的中文字可能显示为方框。
