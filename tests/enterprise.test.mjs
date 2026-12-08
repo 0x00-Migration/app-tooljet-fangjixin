@@ -8,7 +8,7 @@ import { canOpenRelease } from '../src/enterprise/service.mjs'
 import test from 'node:test'
 import { authorize, cookieValue, verifyToken } from '../src/enterprise/auth.mjs'
 import { enterpriseScript, enterpriseStyle, enterprisePage } from '../src/enterprise/ui.mjs'
-import { ident } from '../src/enterprise/db.mjs'
+import { enterprisePools, ident } from '../src/enterprise/db.mjs'
 
 const secret = 'a'.repeat(64)
 const user = '11111111-1111-4111-8111-111111111111'
@@ -285,4 +285,15 @@ test('a slow published app still checks membership and keeps temporary failures 
   assert.equal(await check('slow'), true)
   assert.equal(await check('denied'), false)
   await assert.rejects(check('unavailable'), { status: 503 })
+})
+
+test('the enterprise metadata and business pools allow slow local connections', async () => {
+  const pools = enterprisePools({ PG_HOST: '/tmp/tooljet-test' })
+  try {
+    for (const [name, pool] of [['metadata', pools.meta], ['business', pools.data]]) {
+      assert.ok(pool.options.connectionTimeoutMillis >= 30000, name + ' pool expires after ' + pool.options.connectionTimeoutMillis + ' ms')
+    }
+  } finally {
+    await pools.close()
+  }
 })

@@ -8,7 +8,7 @@ export const ident = value => '"' + String(value).replace(/"/g, '""') + '"'
 export const literal = value => pg.escapeLiteral(String(value))
 
 function pool(config) {
-  const client = new pg.Pool({ ...config, max: 6, connectionTimeoutMillis: 3000, idleTimeoutMillis: 30000 })
+  const client = new pg.Pool({ ...config, max: 6, connectionTimeoutMillis: 45_000, idleTimeoutMillis: 30000 })
   client.on('error', () => {})
   return client
 }
