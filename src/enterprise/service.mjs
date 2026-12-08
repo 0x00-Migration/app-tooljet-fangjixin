@@ -34,17 +34,21 @@ function readBody(req) {
   })
 }
 
-function canOpenRelease(socketPath, slug, cookie, workspace) {
+export function canOpenRelease(socketPath, slug, cookie, workspace) {
   return new Promise((resolve, reject) => {
     const call = request({
       socketPath, path: '/api/apps/slugs/' + encodeURIComponent(slug),
       headers: { cookie, 'tj-workspace-id': workspace, connection: 'close' },
     }, response => {
       response.resume()
+      if (response.statusCode >= 500 || response.statusCode === 408 || response.statusCode === 429) {
+        reject(Object.assign(new Error('ToolJet is temporarily unable to check this published application'), { status: 503, expose: true }))
+        return
+      }
       resolve(response.statusCode >= 200 && response.statusCode < 300)
     })
     call.once('error', reject)
-    call.setTimeout(5000, () => call.destroy(new Error('ToolJet permission check timed out')))
+    call.setTimeout(45000, () => call.destroy(Object.assign(new Error('ToolJet permission check timed out'), { status: 503, expose: true })))
     call.end()
   })
 }

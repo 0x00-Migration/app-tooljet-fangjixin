@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
+import { createServer } from 'node:http'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { canOpenRelease } from '../src/enterprise/service.mjs'
 import test from 'node:test'
 import { authorize, cookieValue, verifyToken } from '../src/enterprise/auth.mjs'
 import { enterpriseScript, enterpriseStyle, enterprisePage } from '../src/enterprise/ui.mjs'
@@ -256,4 +261,28 @@ test('a released form keeps overlapping offline saves across a window reload', a
   for (const number of ['OFF-A', 'OFF-B']) {
     assert.equal(new Set(sent.filter(item => item.requestNo === number).map(item => item.clientSubmissionId)).size, 1)
   }
+})
+
+test('a slow published app still checks membership and keeps temporary failures retryable', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'tj-allow-'))
+  const socket = join(dir, 'app.sock')
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.cookie, 'session=fixture')
+    assert.equal(req.headers['tj-workspace-id'], workspaceA)
+    if (req.url === '/api/apps/slugs/slow') {
+      setTimeout(() => { res.writeHead(200); res.end() }, 5600)
+    } else {
+      res.writeHead(req.url === '/api/apps/slugs/denied' ? 403 : 503)
+      res.end()
+    }
+  })
+  await new Promise((resolve, reject) => server.once('error', reject).listen(socket, resolve))
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await rm(dir, { recursive: true, force: true })
+  })
+  const check = slug => canOpenRelease(socket, slug, 'session=fixture', workspaceA)
+  assert.equal(await check('slow'), true)
+  assert.equal(await check('denied'), false)
+  await assert.rejects(check('unavailable'), { status: 503 })
 })
