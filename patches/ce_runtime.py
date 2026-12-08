@@ -86,6 +86,12 @@ PATCHES = {
     "frontend/build/index.html": [
         ("<head>", '<head><script defer src="/dopame-window.js"></script>'),
     ],
+    # CE returns these defaults from its branding API after the frontend mounts.
+    # Published pages can be opened directly at /applications/<id>.
+    "server/dist/src/modules/white-labelling/constant/index.js": [
+        ("white_label_logo: 'assets/images/tj-logo.svg'", "white_label_logo: '/assets/images/tj-logo.svg'"),
+        ("white_label_favicon: 'assets/images/logo.svg'", "white_label_favicon: '/assets/images/logo.svg'"),
+    ],
     "frontend/build/runtime.81ede8ad.js": [
         ('__webpack_require__.p=""', '__webpack_require__.p="/"'),
     ],

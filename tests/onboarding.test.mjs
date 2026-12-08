@@ -26,6 +26,17 @@ test('published CE pages load the packaged logo from the root and use the built-
   for (const read of readers) assert.equal((await read('an-app')).css, '')
 })
 
+test('the CE branding API supplies root-relative defaults on published URLs', async () => {
+  const brandingModule = 'server/dist/src/modules/white-labelling/constant/index.js'
+  const { stdout } = await exec('tar', ['-xOzf', release.pathname, brandingModule])
+  const exports = {}
+  runInNewContext(stdout, { exports })
+  const defaults = exports.DEFAULT_WHITE_LABELLING_SETTINGS
+  const published = 'http://acde.local/applications/existing-app'
+  assert.equal(new URL(defaults.white_label_logo, published).pathname, '/assets/images/tj-logo.svg')
+  assert.equal(new URL(defaults.white_label_favicon, published).pathname, '/assets/images/logo.svg')
+})
+
 test('the named palette button places its widget through the original drop handler and restores drag state', async () => {
   const { stdout } = await exec('tar', ['-xOzf', release.pathname, paletteChunk], { maxBuffer: 10 * 1024 * 1024 })
   const props = stdout.match(/i\.createElement\("button",(\{ref:j,type:"button","aria-label":"Add "[\s\S]*?"data-cy":"custom-component-"\.concat\(r.toLowerCase\(\)\)\})/)
