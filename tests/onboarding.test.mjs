@@ -10,6 +10,22 @@ const metadataUtil = 'server/dist/src/modules/meta/util.service.js'
 const onboardingChunk = 'frontend/build/2567.c490630f.chunk.js'
 const paletteChunk = 'frontend/build/3719.a091bdfa.chunk.js'
 
+test('published CE pages load the packaged logo from the root and use the built-in stylesheet', async () => {
+  const chunks = ['frontend/build/main.49dec6af.js', onboardingChunk, 'frontend/build/5683.8b064f2a.chunk.js']
+  const { stdout } = await exec('tar', ['-xOzf', release.pathname, ...chunks], { maxBuffer: 24 * 1024 * 1024 })
+  const viewerUrl = 'http://acde.local/applications/example'
+  const logos = [...stdout.matchAll(/"([^"]*?assets\/images\/tj-logo\.svg)"/g)].map(match => match[1])
+  assert.equal(logos.length, 5)
+  for (const logo of logos) assert.equal(new URL(logo, viewerUrl).pathname, '/assets/images/tj-logo.svg')
+
+  const service = stdout.match(/function getForAppViewerEditor\([^)]*\)\{[\s\S]*?\}function getForPublicApp\([^)]*\)\{[\s\S]*?\}(?=i=)/)
+  assert.ok(service, 'Both published viewer entry points must be present')
+  const readers = runInNewContext(service[0] + ';[getForAppViewerEditor, getForPublicApp]', {
+    fetch() { throw new Error('The Community Edition has no workspace CSS provider') },
+  })
+  for (const read of readers) assert.equal((await read('an-app')).css, '')
+})
+
 test('the named palette button places its widget through the original drop handler and restores drag state', async () => {
   const { stdout } = await exec('tar', ['-xOzf', release.pathname, paletteChunk], { maxBuffer: 10 * 1024 * 1024 })
   const props = stdout.match(/i\.createElement\("button",(\{ref:j,type:"button","aria-label":"Add "[\s\S]*?"data-cy":"custom-component-"\.concat\(r.toLowerCase\(\)\)\})/)

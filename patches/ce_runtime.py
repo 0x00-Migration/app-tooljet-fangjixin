@@ -93,6 +93,18 @@ PATCHES = {
     # Dopame can dispatch a complete drop between frames, before that preview exists.
     # Its drop event uses the same viewport coordinates as the upstream frozen rectangle.
     "frontend/build/main.49dec6af.js": [
+        ('whiteLabelLogo:"assets/images/tj-logo.svg"', 'whiteLabelLogo:"/assets/images/tj-logo.svg"'),
+        ('WHITE_LABEL_LOGO:"assets/images/tj-logo.svg",WHITE_LABEL_TEXT:"ToolJet",WHITE_LABEL_FAVICON:"assets/images/logo.svg"',
+         'WHITE_LABEL_LOGO:"/assets/images/tj-logo.svg",WHITE_LABEL_TEXT:"ToolJet",WHITE_LABEL_FAVICON:"/assets/images/logo.svg"'),
+        # The pinned CE controller has no workspace CSS implementation. Its viewers
+        # always use the bundled stylesheet, including on public published links.
+        ('function getForAppViewerEditor(){var e=!(arguments.length>0)||void 0===arguments[0]||arguments[0],'
+         't={method:"GET",headers:(0,i.eT)(),credentials:"include"},a=e?i.sT:i.hz;'
+         'return fetch("".concat(o().apiUrl,"/custom-styles/app"),t).then(a)}',
+         'function getForAppViewerEditor(){return Promise.resolve({css:""})}'),
+        ('function getForPublicApp(e){var t={method:"GET",headers:(0,i.eT)(),credentials:"include"};'
+         'return fetch("".concat(o().apiUrl,"/custom-styles/").concat(e),t).then(i.hz)}',
+         'function getForPublicApp(){return Promise.resolve({css:""})}'),
         ("var addNewWidgetToTheEditor=function", """let dopameCanvasDrop;
         document.addEventListener('dragstart', () => { dopameCanvasDrop = null; }, true);
         document.addEventListener('drop', event => {
@@ -105,6 +117,10 @@ PATCHES = {
          "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
     ],
     "frontend/build/2567.c490630f.chunk.js": [
+        ('eo.createElement("img",{src:"assets/images/tj-logo.svg"})',
+         'eo.createElement("img",{src:"/assets/images/tj-logo.svg"})'),
+        ('et.createElement("img",{src:"assets/images/tj-logo.svg",style:{padding:"0px"}})',
+         'et.createElement("img",{src:"/assets/images/tj-logo.svg",style:{padding:"0px"}})'),
         ('id:"canvas"===Y?"real-canvas":"canvas-".concat(Y),"data-cy":"real-canvas"',
          'role:"canvas"===Y?"region":void 0,"aria-label":"canvas"===Y?"Page canvas":void 0,'
          'id:"canvas"===Y?"real-canvas":"canvas-".concat(Y),"data-cy":"real-canvas"'),
@@ -131,6 +147,9 @@ PATCHES = {
         # unavailable fallback repeatedly can flood a restarting backend from an open window.
         ('alt:"App Logo",' + UPSTREAM_LOGO_ERROR, 'alt:"App Logo",' + ROOT_LOGO_ERROR),
         ('src:ej,' + UPSTREAM_LOGO_ERROR, 'src:ej,' + ROOT_LOGO_ERROR),
+    ],
+    "frontend/build/5683.8b064f2a.chunk.js": [
+        ('src:"assets/images/tj-logo.svg"', 'src:"/assets/images/tj-logo.svg"'),
     ],
     # Keep the original React DnD source. Keyboard activation uses the same
     # drop handler and widget defaults as a pointer drop into the main canvas.
