@@ -80,7 +80,7 @@ python3 scripts/check-package.py
 
 ### 2. 拖组件搭表单（Form 字段）
 
-打开左侧 **Components** 面板，从 Rocket 2.0 组件库把 **Form** 和 **Data Table** 拖到画布上。选中表单，在 Properties 面板检查：
+打开左侧 **Components** 面板，从 Rocket 2.0 组件库把 **Form** 和 **Data Table** 拖到画布上的不同位置。选中表单，在 Properties 面板检查：
 
 - **Title**：`Contact us`
 - **Fields**（JSON 数组）：`name`（text，必填）、`email`（email，必填）、`topic`（select）、`message`（textarea）
@@ -120,7 +120,7 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 在第二个窗口填表单并提交，回到原窗口，重新运行 `listSubmissions`，可以看到第二个窗口写入的记录。
 
-> 说明：组件在画布上重叠时，位于下层的组件按钮会被上层组件遮住而无法点击。拖动画布组件调整位置后即可操作，这与发布页无关。
+发布页沿用已发布版本的组件位置。如果表格遮住了表单的提交按钮，在可编辑的草稿中把两个组件移开，保存并重新发布。
 
 ## 保存与恢复
 
@@ -132,7 +132,6 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 - 从版本菜单选择 **Release** 并确认后再打开发布链接。直接打开未发布的应用可能停留在 Loading。
 - 第二个窗口需要 Dopame 桌面会话。独立开发会话的 `apps.open` 会返回 `501 unsupported`。
 - 测试虚拟机偶尔没能显示系统已经启动的窗口。先从桌面的任务概览检查 ToolJet 窗口，再从应用启动器或工作区的 **打开已发布应用** 重试。
-- 重叠的画布组件可能遮挡按钮，可以在编辑器中拖动组件调整位置。
 - CE 原版的 `GET /api/custom-styles/app` 可能返回 `500 Method not implemented`；该接口用于自定义样式。
 - 系统缺少中文字体时，企业中心和用户输入的中文字可能显示为方框。
 - 模型绑定和待办管理位于企业中心。发布页通过上面的 Run JavaScript 查询使用这些能力。
