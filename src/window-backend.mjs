@@ -43,13 +43,18 @@ export async function listen(server, path) {
 
 // Dopame may half-close its connection before the HTTP response arrives.
 export function relay(route, fallback) {
-  return createServer({ allowHalfOpen: true }, client => {
+  const clients = new Set()
+  const server = createServer({ allowHalfOpen: true }, client => {
+    clients.add(client)
     let buffered = []
     let bytes = 0
     let upstream
     client.on('end', () => { if (!upstream) client.end() })
     client.on('error', () => upstream?.destroy())
-    client.on('close', () => upstream?.destroy())
+    client.on('close', () => {
+      clients.delete(client)
+      upstream?.destroy()
+    })
     client.on('data', function firstLine(chunk) {
       buffered.push(chunk)
       bytes += chunk.length
@@ -83,4 +88,8 @@ export function relay(route, fallback) {
       })
     }
   })
+  server.closeAllConnections = () => {
+    for (const client of clients) client.destroy()
+  }
+  return server
 }

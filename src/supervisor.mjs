@@ -65,8 +65,12 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
   async function close() {
     if (stopping) return
     stopping = true
-    gateway.close(); startup.close(); startup.closeAllConnections?.()
+    gateway.close()
+    gateway.closeAllConnections()
+    startup.close()
+    startup.closeAllConnections?.()
     shared?.close()
+    shared?.closeAllConnections()
     await Promise.allSettled([group.stop(), enterprise?.close()])
     await lease?.close()
   }
