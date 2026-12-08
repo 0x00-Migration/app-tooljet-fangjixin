@@ -112,3 +112,16 @@ test('local onboarding saves its state without contacting the ToolJet hub when t
   assert.deepEqual(updates, [true, true])
   assert.deepEqual(requests, ['https://hub.tooljet.io/subscribe'])
 })
+
+test('both packaged databases allow a slow local authentication during first startup', async () => {
+  const { stdout } = await exec('tar', ['-xOzf', release.pathname, 'server/dist/ormconfig.js'])
+  const exported = {}
+  const requireConfig = name => {
+    assert.equal(name, './scripts/database-config-utils')
+    return { getEnvVars: () => ({ NODE_ENV: 'production' }) }
+  }
+  runInNewContext(stdout, { require: requireConfig, exports: exported, __dirname: '/tooljet/server/dist' })
+  for (const config of [exported.ormconfig, exported.tooljetDbOrmconfig]) {
+    assert.ok(config.connectTimeoutMS >= 30000, config.name + ' local connection timeout was ' + config.connectTimeoutMS)
+  }
+})

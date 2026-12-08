@@ -9,6 +9,13 @@ ROOT_LOGO_ERROR = '''onError:function onError(event) {
 }'''
 
 PATCHES = {
+    # During a cold boot the local PostgreSQL handshake can outlast ToolJet's
+    # five-second production deadline while its migrations are still running.
+    "server/dist/ormconfig.js": [
+        (f"host: data.{host},\n        connectTimeoutMS: data.NODE_ENV === 'test' ? 30000 : 5000,",
+         f"host: data.{host},\n        connectTimeoutMS: data.NODE_ENV === 'test' ? 30000 : 45000,")
+        for host in ("PG_HOST", "TOOLJET_DB_HOST")
+    ],
     # Seed only an untouched sample database, under the upstream transaction lock.
     # A restart or upgrade must preserve edits, including intentionally empty tables.
     "server/dist/scripts/populate-sample-db.js": [

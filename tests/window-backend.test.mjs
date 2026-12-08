@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { request, createServer } from 'node:http'
+import { Agent, request, createServer } from 'node:http'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { routeRequests } from '../src/http-routing.mjs'
 import { listen, relay, tryServiceLease } from '../src/window-backend.mjs'
 
 test('window shutdown closes an unused preconnection and a connected upstream request', async () => {
@@ -93,6 +94,103 @@ test('a second window routes to the owner, and uses its own startup page during 
     assert.deepEqual(await send(), [503, 'starting'])
   } finally {
     for (const server of [startup, service, secondary]) server.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+
+test('a browser connection reaches the editor and enterprise service on successive requests', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tj-routes-'))
+  const editorPath = join(dir, 'editor.sock'), enterprisePath = join(dir, 'enterprise.sock')
+  const sharedPath = join(dir, 'shared.sock'), windowPath = join(dir, 'window.sock')
+  const editor = createServer((_, res) => res.end('editor'))
+  const enterprise = createServer(async (req, res) => {
+    let body = ''
+    for await (const part of req) body += part
+    res.setHeader('Set-Cookie', ['one=1; Path=/', 'two=2; Path=/'])
+    res.end([req.method, req.url, req.headers.cookie, body].join(' '))
+  })
+  const shared = routeRequests(path => path.startsWith('/dopame-ent/') ? enterprisePath : editorPath)
+  const gateway = relay(() => sharedPath)
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+  function send(path, body) {
+    return new Promise((resolve, reject) => {
+      const req = request({ socketPath: windowPath, agent, path, method: body ? 'POST' : 'GET', headers: { cookie: 'session=review' } }, res => {
+        let text = ''
+        res.on('data', part => { text += part })
+        res.on('end', () => resolve({ text, cookies: res.headers['set-cookie'], socket: req.socket }))
+      })
+      req.on('error', reject)
+      req.end(body)
+    })
+  }
+  try {
+    await listen(editor, editorPath)
+    await listen(enterprise, enterprisePath)
+    await listen(shared, sharedPath)
+    await listen(gateway, windowPath)
+    const first = await send('/')
+    const second = await send('/dopame-ent/api/workflow/submit', 'purchase')
+    const third = await send('/api/session')
+    assert.equal(first.text, 'editor')
+    assert.equal(second.text, 'POST /dopame-ent/api/workflow/submit session=review purchase')
+    assert.deepEqual(second.cookies, ['one=1; Path=/', 'two=2; Path=/'])
+    assert.equal(third.text, 'editor')
+    assert.equal(first.socket, second.socket)
+    assert.equal(second.socket, third.socket)
+  } finally {
+    agent.destroy()
+    for (const server of [gateway, shared, enterprise, editor]) {
+      server.close()
+      server.closeAllConnections?.()
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the shared HTTP router preserves a half-closed desktop request and an upgraded editor connection', { timeout: 10000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tj-protocol-'))
+  const servicePath = join(dir, 'service.sock'), sharedPath = join(dir, 'shared.sock'), windowPath = join(dir, 'window.sock')
+  const service = createServer((_, res) => setTimeout(() => res.end('desktop response'), 20))
+  service.on('upgrade', (req, socket, head) => {
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n')
+    if (head.length) socket.write(head)
+    socket.pipe(socket)
+  })
+  const shared = routeRequests(() => servicePath)
+  const gateway = relay(() => sharedPath)
+  let desktop, editor
+  try {
+    await listen(service, servicePath)
+    await listen(shared, sharedPath)
+    await listen(gateway, windowPath)
+    desktop = connect(windowPath)
+    desktop.setEncoding('utf8')
+    let received = ''
+    desktop.on('data', chunk => { received += chunk })
+    const done = once(desktop, 'end')
+    desktop.end('GET /api/session HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n')
+    await done
+    assert.match(received, /desktop response/)
+
+    editor = connect(windowPath)
+    editor.setEncoding('utf8')
+    editor.write('GET /socket.io/ HTTP/1.1\r\nHost: local\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nearly')
+    let reply = ''
+    for await (const part of editor) {
+      reply += part
+      if (reply.endsWith('early')) editor.write('late')
+      if (reply.endsWith('earlylate')) break
+    }
+    assert.match(reply, /^HTTP\/1\.1 101/)
+    assert.match(reply, /\r\n\r\nearlylate$/)
+  } finally {
+    desktop?.destroy()
+    editor?.destroy()
+    for (const server of [gateway, shared, service]) {
+      server.close()
+      server.closeAllConnections?.()
+    }
     await rm(dir, { recursive: true, force: true })
   }
 })

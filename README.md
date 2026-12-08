@@ -12,7 +12,7 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 
 1. 把发布包解压到要保留的位置。在解压后的应用目录内可以看到 `package.json`、`backend` 和 `web`。
 2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
-3. 在桌面的 **应用**中选择 **ToolJet**。若启动器还没显示 ToolJet，重新登录 Dopame 桌面，再打开 **应用**。初次启动会解包、初始化内置数据库并执行迁移，测试虚拟机上需要几分钟。等到 **Set up your admin account** 出现后，按界面创建管理员和工作区。
+3. 在桌面的 **应用**中选择 **ToolJet**。若启动器还没显示 ToolJet，重新登录 Dopame 桌面，再打开 **应用**。初次启动会解包、初始化内置数据库并执行迁移，耗时取决于磁盘和 CPU。在同时运行其他负载的 4 核测试虚拟机上，冷启动超过了半小时。请保持窗口打开，等到 **Set up your admin account** 出现后，按界面创建管理员和工作区。
 
 在 Dopame OS `20261208-2` 的干净桌面上，双击下载的 ZIP 会提示没有能打开 `application/zip` 的程序。使用这版系统时，可先在另一台电脑解压，把完整的应用目录复制到 Dopame，再执行第 2 步。也可以在 Dopame 终端运行 `unzip ToolJet.zip -d tooljet.acde` 解压。在 `20261205T020004Z` 上，应用商店搜索 ToolJet 返回「无结果」，「文件」将 `.acde` 当作普通目录打开。
 
