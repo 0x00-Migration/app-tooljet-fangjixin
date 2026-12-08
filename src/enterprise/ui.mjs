@@ -3,7 +3,7 @@
 export function enterprisePage() {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>企业中心 · ToolJet</title><link rel="stylesheet" href="/dopame-ent/app.css"></head>
+<title>企业中心 · ToolJet</title><link rel="stylesheet" href="/dopame-ent/app.css"><script defer src="/dopame-window.js"></script></head>
 <body><div id="app"><header><div class="brand">企业中心 <small>ToolJet for Dopame</small></div>
 <div class="meta"><span id="who">连接中…</span><a href="/">返回 ToolJet</a></div></header>
 <nav id="tabs">

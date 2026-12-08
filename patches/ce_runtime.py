@@ -98,6 +98,9 @@ PATCHES = {
          "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
     ],
     "frontend/build/2567.c490630f.chunk.js": [
+        ('id:"canvas"===Y?"real-canvas":"canvas-".concat(Y),"data-cy":"real-canvas"',
+         'role:"canvas"===Y?"region":void 0,"aria-label":"canvas"===Y?"Page canvas":void 0,'
+         'id:"canvas"===Y?"real-canvas":"canvas-".concat(Y),"data-cy":"real-canvas"'),
         # These workspace tools are Router Links. A blank target hands them to
         # Dopame's document navigation and can replace the running window.
         ('target:"_blank",to:(0,eo.XC)("database"),className:"dropdown-item tj-text tj-text-xsm","data-cy":"database-option"',
@@ -121,6 +124,26 @@ PATCHES = {
         # unavailable fallback repeatedly can flood a restarting backend from an open window.
         ('alt:"App Logo",' + UPSTREAM_LOGO_ERROR, 'alt:"App Logo",' + ROOT_LOGO_ERROR),
         ('src:ej,' + UPSTREAM_LOGO_ERROR, 'src:ej,' + ROOT_LOGO_ERROR),
+    ],
+    # Keep the original React DnD source. Keyboard activation uses the same
+    # drop handler and widget defaults as a pointer drop into the main canvas.
+    "frontend/build/3719.a091bdfa.chunk.js": [
+        ('onClick:o,disabled:m,"data-cy":"version-switcher-button"',
+         'onClick:o,disabled:m,"aria-label":"App versions","aria-expanded":u,"data-cy":"version-switcher-button"'),
+        ('return i.createElement("div",{ref:j,className:"text-center align-items-center clearfix draggable-box-wrapper","data-cy":"custom-component-".concat(r.toLowerCase())}',
+         '''return i.createElement("button",{ref:j,type:"button","aria-label":"Add "+x+" to canvas",
+           style:{border:0,background:"transparent",padding:0,color:"inherit",font:"inherit"},
+           onClick:function(){
+             const canvas=document.getElementById("real-canvas");
+             if(!canvas)return;
+             const bounds=canvas.getBoundingClientRect();
+             const bottom=Array.from(canvas.querySelectorAll("[data-cy^=draggable-widget-]"))
+               .reduce((edge,widget)=>Math.max(edge,widget.getBoundingClientRect().bottom),bounds.top);
+             const actions=m.H1.getState().actions;
+             const old=m.H1.getState().getGhostDragPosition();
+             actions.setGhostDragPosition({frozenTargetRect:{left:bounds.left+12,top:bottom+20}});
+             try{g({componentType:t,component:n},"canvas");if(f)f()}finally{actions.setGhostDragPosition(old)}
+           },className:"text-center align-items-center clearfix draggable-box-wrapper","data-cy":"custom-component-".concat(r.toLowerCase())}'''),
     ],
 }
 

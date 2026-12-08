@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tarfile
 
-from artifacts import ROOT, checksum
+from artifacts import BRIDGE_ASSETS, ROOT, checksum
 
 
 class AssetLinks(HTMLParser):
@@ -27,7 +27,7 @@ def verify(package):
         expected = (directory / (name + ".sha256")).read_text().strip()
         if checksum(archive) != expected:
             raise ValueError(name + " archive digest mismatch")
-    for path in ("backend/server.js", "web/dopame-window.js", "web/tooljet-actions.mjs", "backend/LICENSE"):
+    for path in ("backend/server.js", "backend/LICENSE", *("web/" + name for name in BRIDGE_ASSETS)):
         if not (package / path).stat().st_size:
             raise ValueError("Empty package file: " + path)
     binaries = {"postgres/bin/postgres", "postgres/bin/initdb", "redis/redis-server", "postgrest"}
@@ -37,9 +37,14 @@ def verify(package):
                 binaries.discard(item.name.removeprefix("./"))
     if binaries:
         raise ValueError("Missing executable in native archive: " + ", ".join(sorted(binaries)))
-    missing = {"HTML", "webpack", "logo fallback"}
+    missing = {"HTML", "webpack", "logo fallback", *BRIDGE_ASSETS}
     with tarfile.open(package / "backend/runtime/tooljet.tar.gz", "r|gz") as release:
         for item in release:
+            name = item.name.removeprefix("frontend/build/")
+            if name in BRIDGE_ASSETS:
+                if release.extractfile(item).read() != (package / "web" / name).read_bytes():
+                    raise ValueError("ToolJet serves a different bridge file: " + name)
+                missing.discard(name)
             if item.name == "frontend/build/index.html":
                 AssetLinks().feed(release.extractfile(item).read().decode())
                 missing.discard("HTML")

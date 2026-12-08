@@ -83,7 +83,16 @@ test('creates a workspace and saves dragged form components in Dopame', { timeou
   for (const [label, key] of [['Form', 'form'], ['Data Table', 'datatable']]) {
     if (!await search.isVisible()) await palette.click()
     await search.fill(label)
-    await window.locator('[data-cy="custom-component-' + key + '"]').dragTo(window.locator('#real-canvas'))
+    await window.getByRole('button', { name: 'Add ' + label + ' to canvas', exact: true })
+      .dragTo(window.getByRole('region', { name: 'Page canvas', exact: true }))
     await expect.poll(savedComponents, { timeout: 45000 }).toContain(key + '1')
   }
+  await window.getByRole('button', { name: '连接表单与数据表' }).click()
+  const connection = window.getByRole('dialog', { name: '连接表单与数据表' })
+  await connection.getByText('新建内置数据表', { exact: true }).click()
+  await connection.getByLabel('新表名称').fill('feedback_' + randomUUID().slice(0, 8))
+  await connection.getByRole('button', { name: '创建数据表' }).click()
+  await expect(connection.getByRole('status')).toContainText('已创建', { timeout: 30000 })
+  await connection.getByRole('button', { name: '保存表单绑定' }).click()
+  await expect(connection.getByRole('status')).toContainText('save_form1、list_datatable1', { timeout: 30000 })
 })

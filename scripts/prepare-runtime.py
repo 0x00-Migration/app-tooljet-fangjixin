@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from artifacts import ROOT, checksum
+from artifacts import BRIDGE_ASSETS, ROOT, checksum
 
 RUNTIME = ROOT / "runtime"
 
@@ -19,7 +19,7 @@ def run(script):
 def tooljet():
     source = hashlib.sha256()
     for path in ["scripts/prepare-tooljet.py", "scripts/tooljet-image.lock.json", "patches/ce_runtime.py",
-                 "web/dopame-window.js", "web/tooljet-actions.mjs"]:
+                 *("web/" + name for name in BRIDGE_ASSETS)]:
         source.update((ROOT / path).read_bytes())
     fingerprint = source.hexdigest()
     stamp = RUNTIME / ".source"

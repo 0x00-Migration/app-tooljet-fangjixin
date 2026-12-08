@@ -8,6 +8,27 @@ const exec = promisify(execFile)
 const release = new URL('../runtime/tooljet.tar.gz', import.meta.url)
 const metadataUtil = 'server/dist/src/modules/meta/util.service.js'
 const onboardingChunk = 'frontend/build/2567.c490630f.chunk.js'
+const paletteChunk = 'frontend/build/3719.a091bdfa.chunk.js'
+
+test('the named palette button places its widget through the original drop handler and restores drag state', async () => {
+  const { stdout } = await exec('tar', ['-xOzf', release.pathname, paletteChunk], { maxBuffer: 10 * 1024 * 1024 })
+  const props = stdout.match(/i\.createElement\("button",(\{ref:j,type:"button","aria-label":"Add "[\s\S]*?"data-cy":"custom-component-"\.concat\(r.toLowerCase\(\)\)\})/)
+  assert.ok(props, 'The Rocket palette must expose a real, named button')
+  let position = null, placed = null
+  const store = { actions: { setGhostDragPosition: value => { position = value } }, getGhostDragPosition: () => position }
+  const tile = runInNewContext('(' + props[1] + ')', {
+    j: null, x: 'Data Table', r: 'DataTable', t: 'PackComponent', n: { displayName: 'DataTable' }, f: null,
+    m: { H1: { getState: () => store } }, document: { getElementById: name => name === 'real-canvas' && ({
+      getBoundingClientRect: () => ({ left: 100, top: 50 }),
+      querySelectorAll: () => [{ getBoundingClientRect: () => ({ bottom: 280 }) }],
+    }) },
+    g: (item, parent) => { placed = [item.component.displayName, parent, position.frozenTargetRect.top] },
+  })
+  assert.equal(tile['aria-label'], 'Add Data Table to canvas')
+  tile.onClick()
+  assert.deepEqual(placed, ['DataTable', 'canvas', 300])
+  assert.equal(position, null)
+})
 
 test('editor workspace menu uses the router in the current ToolJet window', async () => {
   const { stdout } = await exec('tar', ['-xOzf', release.pathname, onboardingChunk], { maxBuffer: 20 * 1024 * 1024 })

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { installToolJetActions } from '../web/tooljet-actions.mjs'
+import { readFileSync } from 'node:fs'
 
 const workspaceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const environmentId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -14,6 +15,23 @@ function runActions(fetch, open = async () => { throw new Error('Unexpected wind
   installToolJetActions({ handle: (name, handler) => handlers.set(name, handler) }, open, fetch)
   return (name, args = {}) => handlers.get(name)(args, { signal: AbortSignal.timeout(3000) })
 }
+
+test('every declared action registers, and the agent can discover applications by name without knowing an ID', async () => {
+  const registered = new Map()
+  installToolJetActions({ handle: (name, fn) => registered.set(name, fn) }, null, async (url, req) => {
+    if (url === '/api/session') return Response.json({ current_organization_id: workspaceId })
+    const path = new URL(url, 'http://tooljet')
+    assert.equal(path.pathname, '/api/apps')
+    assert.equal(path.searchParams.get('searchKey'), 'Office & ops')
+    assert.equal(path.searchParams.get('page'), '2')
+    assert.equal(req.headers['tj-workspace-id'], workspaceId)
+    return Response.json({ meta: { total_pages: 3 }, apps: [{ id: appId, name: 'Office & ops', private: 'internal' }] })
+  })
+  const manifest = JSON.parse(readFileSync(new URL('../acde.config.jsonc', import.meta.url)))
+  assert.deepEqual([...registered.keys()].sort(), manifest.actions.map(action => action.name).sort())
+  const result = await registered.get('list-workspace-apps')({ search: 'Office & ops', page: 2 }, { signal: new AbortController().signal })
+  assert.deepEqual(result.output, { apps: [{ appId, name: 'Office & ops' }], page: 2, totalPages: 3 })
+})
 
 test('a signed-out action cannot query a database table', async () => {
   const action = runActions(async url => {
@@ -105,4 +123,54 @@ test('adding a Rocket 2.0 form persists it beneath an existing component in the 
   assert.equal(result.output.name, 'feedbackForm')
   assert.equal(components[result.output.componentId].component.name, 'feedbackForm')
   assert.equal((await action('add-message-form', args)).error.code, 'conflict')
+})
+
+test('binding an actual Form and Data Table resumes failed saves without a second submit handler', async () => {
+  const form = '11111111-1111-4111-8111-111111111111'
+  const grid = '22222222-2222-4222-8222-222222222222'
+  const sourceId = '33333333-3333-4333-8333-333333333333'
+  const messageColumn = '44444444-4444-4444-8444-444444444444'
+  const widget = (name, kind) => ({ component: { name, component: 'PackComponent', definition: { properties: {
+    pack: { value: 'shadcn' }, componentName: { value: kind },
+  } } } })
+  const components = { [form]: widget('feedback', 'Form'), [grid]: widget('messages', 'DataTable') }
+  const queries = [], events = []
+  let fail = true
+  const app = { editing_version: { id: versionId }, editorEnvironment: { id: environmentId },
+    pages: [{ id: pageId, components }], data_queries: queries, events }
+  const args = { appId, versionId, pageId, formName: 'feedback', gridName: 'messages', tableId }
+  const action = runActions(async (url, req) => {
+    if (url === '/api/session') return Response.json({ current_organization_id: workspaceId })
+    assert.equal(req.headers['tj-workspace-id'], workspaceId)
+    if (url === '/api/apps/' + appId) return Response.json(app)
+    if (url.endsWith('/tables')) return Response.json({ result: [{ id: tableId, table_name: 'feedback' }] })
+    if (url.includes('/table/feedback?')) return Response.json({ result: { columns: [
+      { column_name: 'id', data_type: 'integer' }, { column_name: 'message', column_id: messageColumn, data_type: 'character varying' },
+    ] } })
+    if (url.includes('/environments/') && url.includes('/data-sources/')) return Response.json({ data_sources: [{ id: sourceId, kind: 'tooljetdb' }] })
+    const body = JSON.parse(req.body)
+    if (url.includes('/data-queries/')) {
+      const query = { ...body, id: crypto.randomUUID() }
+      queries.push(query)
+      return Response.json(query)
+    }
+    if (url.endsWith('/components')) {
+      Object.assign(components[grid].component.definition.properties, body.diff[grid].component.definition.properties)
+      return new Response(null, { status: 204 })
+    }
+    assert.ok(url.endsWith('/events'))
+    if (fail && events.length === 1) { fail = false; return new Response(null, { status: 503 }) }
+    events.push({ target: body.eventType, source_id: body.attachedTo, event: body.event })
+    return new Response(null, { status: 201 })
+  })
+  assert.ok((await action('connect-form-table', args)).error)
+  assert.equal((await action('connect-form-table', args)).ok, true)
+  assert.equal((await action('connect-form-table', args)).ok, true)
+  assert.equal(queries.length, 2)
+  assert.equal(events.length, 3)
+  assert.equal(events.filter(x => x.event.eventId === 'onSubmit').length, 1)
+  assert.equal(queries.find(q => q.options.operation === 'create_row').options.create_row[0].value, '{{components.feedback.data.message}}')
+  assert.match(components[grid].component.definition.properties.data.value, /queries\./)
+  app.current_version_id = versionId
+  assert.equal((await action('connect-form-table', args)).error.code, 'not_editable')
 })

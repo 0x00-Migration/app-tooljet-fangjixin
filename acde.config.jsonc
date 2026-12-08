@@ -16,14 +16,23 @@
   "requests": ["open-published"],
   "actions": [
     {
+      "name": "list-workspace-apps",
+      "description": "在当前工作区按名称查找应用。返回 appId、应用名和总页数。用 appId 调用 inspect-app-draft。",
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {
+        "search": { "type": "string", "maxLength": 160, "description": "可选，应用名称的一部分" },
+        "page": { "type": "integer", "minimum": 1, "description": "页码，从 1 开始" }
+      } },
+      "annotations": { "readOnly": true }
+    },
+    {
       "name": "workspace-status",
-      "description": "Get the current signed-in ToolJet workspace ID.",
+      "description": "查看当前登录的工作区，返回 workspaceId。",
       "inputSchema": { "type": "object", "additionalProperties": false },
       "annotations": { "readOnly": true }
     },
     {
       "name": "inspect-app-draft",
-      "description": "Get a ToolJet application's editable version ID and page and component names.",
+      "description": "用 list-workspace-apps 返回的 appId 读取草稿。返回 versionId、已发布版本、页面 ID、组件名称和类型。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["appId"],
         "properties": { "appId": { "type": "string" } }
@@ -32,7 +41,7 @@
     },
     {
       "name": "add-message-form",
-      "description": "Add a Rocket 2.0 feedback form with one required message field to a selected page in the current editable ToolJet draft.",
+      "description": "在当前草稿的指定页面添加一个真实的 Rocket 表单，含必填 message 字段。前三个 ID 来自 inspect-app-draft，name 为新组件名，返回组件 ID。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["appId", "versionId", "pageId", "name"],
         "properties": {
@@ -42,8 +51,34 @@
       }
     },
     {
+      "name": "add-data-table",
+      "description": "在草稿页面添加 Rocket Data Table 组件。前三个 ID 来自 inspect-app-draft，name 为新组件名。可用 connect-form-table 接到表单和数据库。",
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["appId", "versionId", "pageId", "name"],
+        "properties": { "appId": { "type": "string" }, "versionId": { "type": "string" }, "pageId": { "type": "string" }, "name": { "type": "string" } }
+      }
+    },
+    {
+      "name": "list-database-tables",
+      "description": "列出当前工作区可见的内置数据表，包含表名和 tableId，可用于连接表单或读写记录。",
+      "inputSchema": { "type": "object", "additionalProperties": false },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "connect-form-table",
+      "description": "将草稿中的 Rocket Form 的 message 字段写入指定内置表，并在选定的 Data Table 显示 ID、Message 两列。保存两个查询和三个事件，返回已核对的绑定。会替换所选表格的列和数据源。",
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["appId", "versionId", "pageId", "formName", "gridName", "tableId"],
+        "properties": {
+          "appId": { "type": "string" }, "versionId": { "type": "string" }, "pageId": { "type": "string" },
+          "formName": { "type": "string", "description": "草稿中的 Form 组件名称" },
+          "gridName": { "type": "string", "description": "同页的 Data Table 组件名称" },
+          "tableId": { "type": "string", "description": "内置表 ID，表需有 id 和文本 message 列" }
+        }
+      },
+      "annotations": { "destructive": true }
+    },
+    {
       "name": "create-message-table",
-      "description": "Create a ToolJet Database table with an auto-generated id and a required message column in the current workspace.",
+      "description": "在当前工作区新建内置表，含自增 id 和必填文本 message，返回 tableId。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["name"],
         "properties": { "name": { "type": "string", "description": "New lowercase table name, up to 32 characters" } }
@@ -51,7 +86,7 @@
     },
     {
       "name": "add-table-message",
-      "description": "Add a message to a selected ToolJet Database table and return the saved row's ID.",
+      "description": "按 tableId 写入一条 message，返回实存的 id 和 message。重试前先查记录，避免重复写入。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["tableId", "message"],
         "properties": { "tableId": { "type": "string" }, "message": { "type": "string" } }
@@ -59,7 +94,7 @@
     },
     {
       "name": "find-table-message",
-      "description": "Read the message for a specific row ID in a selected ToolJet Database table.",
+      "description": "按 tableId 和正整数 rowId 查回真实记录的 id 和 message。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["tableId", "rowId"],
         "properties": { "tableId": { "type": "string" }, "rowId": { "type": "integer" } }
@@ -68,15 +103,16 @@
     },
     {
       "name": "release-app",
-      "description": "Release the specified version of a ToolJet application and verify it is the current release.",
+      "description": "发布指定应用版本并复读当前发布指针。返回 appId、versionId 和发布路径，发布会替换当前线上版本。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["appId", "versionId"],
         "properties": { "appId": { "type": "string" }, "versionId": { "type": "string" } }
-      }
+      },
+      "annotations": { "destructive": true }
     },
     {
       "name": "open-published",
-      "description": "Open the current release of a ToolJet application in a new Dopame window.",
+      "description": "用 appId 将当前发布版本在独立 Dopame 窗口打开，返回发布路径和窗口号，或正在启动的实例号。",
       "inputSchema": {
         "type": "object", "additionalProperties": false, "required": ["appId"],
         "properties": { "appId": { "type": "string" } }

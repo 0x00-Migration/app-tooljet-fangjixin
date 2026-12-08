@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+BRIDGE_ASSETS = ("dopame-window.js", "tooljet-actions.mjs", "editor-bindings.mjs")
 CACHE = Path(os.getenv("TOOLJET_DOWNLOAD_CACHE", ROOT / ".build/cache")).resolve()
 
 

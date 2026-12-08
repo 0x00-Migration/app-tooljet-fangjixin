@@ -141,14 +141,21 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 ## 总管
 
-先在 Dopame 桌面打开 ToolJet 并登录。注册和工作区表单使用上游的按钮与输入框。“打开已发布应用”提供有名称的按钮、带标签的输入框和状态提示。
+首次启动时，在 **Set up your admin account** 填写姓名、邮箱、密码，点 **Sign up**，再填写工作区名称并点 **Continue**。已有账号可直接登录工作区。
+
+在编辑器里打开 **Components**，搜索 `Form` 和 `Data Table`。把 **Add Form to canvas** 和 **Add Data Table to canvas** 分别拖到 **Page canvas**。也可以用 Tab 选中组件按钮，按 Enter 将其放在已有组件下方。两种操作都使用 ToolJet 原版的画布保存流程。
+
+点 **连接表单与数据表**，选择同一页的 Form 和 Data Table。展开 **新建内置数据表**，填写小写表名并点 **创建数据表**，或选择已有的 `id`、`message` 表。点 **保存表单绑定**，对话框会显示保存的查询名。此操作会设置所选表格的数据和列，并连接表单提交、写入成功和页面加载三个事件。表单需有名为 `message` 的字段。原表单已有其他提交操作时，界面会提示先检查 Events。
+
+关闭对话框，重新进入编辑器查看绑定。从 **App versions** 打开版本菜单，按前文步骤发布。点 **打开已发布应用**，在编辑器内会自动填入当前发布链接，再点 **在新窗口打开**。第二个窗口填写表单的必填项并提交，使用不同的消息编号，回到原窗口的 **Database** 打开该表核对。
 
 | 动作 | 作用 |
 | --- | --- |
 | `workspace-status` | 查看当前登录工作区的 ID。 |
-| `inspect-app-draft` | 按应用 ID 查看当前编辑版本、页面 ID 和组件名称。应用 ID 可从编辑器地址中的 `/apps/<id>` 取得。 |
-| `add-message-form` | 在指定编辑版本和页面添加带必填 Message 字段的 Rocket 2.0 表单，并返回已保存组件 ID。在编辑器重新打开页面后可见。可在编辑器中为提交事件绑定所需查询。 |
+| `list-workspace-apps`、`inspect-app-draft` | 按名称分页查找应用，再用返回的应用 ID 读取草稿版本、页面 ID、组件名称和类型。 |
+| `add-message-form`、`add-data-table` | 在指定草稿页面添加带必填 Message 字段的 Rocket 表单和结果表格，每次返回已保存的组件 ID。 |
+| `list-database-tables`、`connect-form-table` | 查内置表名称和 ID。传入草稿、页面、组件名以及表 ID，把提交和列表接到真实 ToolJet 查询，并复读已保存的事件。 |
 | `create-message-table`、`add-table-message`、`find-table-message` | 创建含 `id` 和 `message` 的内置表，按表 ID 写入消息，并按返回的行 ID 读回。也可从工作区的 **Database** 打开表查看。 |
 | `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。新窗口仍在启动时，返回实例 ID 和 `starting`。 |
 
-动作使用当前窗口的登录会话，请求由 ToolJet 原有的工作区权限校验处理。写入和发布受 Dopame 的动作审批约束。 [配置](acde.config.jsonc)
+在总管面板可以说「在我的工作区找到 My App，在它的可编辑草稿里添加留言表单和数据表格，新建内置表 `team_messages` 并连接它们。发布这个版本，在另一个窗口打开。」需要核对数据时，请总管按返回的表 ID 和行 ID 读回填写的消息。首次注册使用界面。动作遵循当前账号的工作区权限和 Dopame 的审批。 [动作声明](acde.config.jsonc) · [平台选手指南](https://0x00.community/zh-CN/events/star-hunter/guide/)
