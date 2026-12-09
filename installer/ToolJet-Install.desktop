@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install ToolJet
+Name[zh_CN]=安装 ToolJet
+Comment=Open the offline ToolJet installer from Downloads
+Comment[zh_CN]=打开下载文件夹里的 ToolJet 离线安装包
+Icon=system-software-install
+Exec=sh -c "exec python3 \\"\\$(xdg-user-dir DOWNLOAD)/ToolJet-Installer.pyz\\""
+Terminal=false
+Categories=Utility;

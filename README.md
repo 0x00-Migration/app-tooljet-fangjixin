@@ -8,13 +8,18 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 
 ## 安装和启动
 
-本发行包是 acdev 构建的 `.acde` 应用目录，包含 ToolJet 前后端、PostgreSQL、Redis 和 PostgREST。
+### 从桌面安装
 
-1. 把发布包解压到要保留的位置。在解压后的应用目录内可以看到 `package.json`、`backend` 和 `web`。
-2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
-3. 安装或更新后，退出并重新登录 Dopame 桌面，再从 **应用** 打开 **ToolJet**。在已有的桌面会话里，启动器可能已显示图标，打开时仍提示 `Failed to fetch`。初次启动会解包、初始化内置数据库并执行迁移，耗时取决于磁盘和 CPU。在同时运行其他负载的 4 核测试虚拟机上，冷启动超过了半小时。请保持窗口打开，等到 **Set up your admin account** 出现后，按界面创建管理员和工作区。
+适用于 Linux x86_64 的 Dopame OS。安装包已包含 ToolJet、PostgreSQL、Redis 和 PostgREST。请使用 Dopame 桌面的 Firefox 下载两个文件。
 
-在 Dopame OS `20261208-2` 的干净桌面上，双击下载的 ZIP 会提示没有能打开 `application/zip` 的程序。使用这版系统时，可先在另一台电脑解压，把完整的应用目录复制到 Dopame，再执行第 2 步。也可以在 Dopame 终端运行 `unzip ToolJet.zip -d tooljet.acde` 解压。在 `20261205T020004Z` 上，应用商店搜索 ToolJet 返回「无结果」，「文件」将 `.acde` 当作普通目录打开。
+1. 打开本仓库的构建记录，选择分支为 **main**、状态为绿色的最新一次运行。在页面底部 **Artifacts** 点 **ToolJet-Installer.pyz**，保存到默认的 **下载** 文件夹，保留这个文件名。下载 GitHub Actions 构建产物需要登录 GitHub。 [构建记录](https://github.com/0x00-Migration/app-tooljet-fangjixin/actions/workflows/check.yml?query=branch%3Amain)
+2. 右键单击本步骤末尾的启动项链接，选择 **链接另存为 / Save Link As**。在保存窗口按 **Ctrl+L**，输入 `~/.local/share/applications/`。如果这个文件夹尚不存在，先进入 `~/.local/share/`，用 **新建文件夹** 创建并打开 `applications`。以原名 `ToolJet-Install.desktop` 保存。这个位置是当前用户的应用菜单目录。 [安装器启动项](https://raw.githubusercontent.com/0x00-Migration/app-tooljet-fangjixin/refs/heads/main/installer/ToolJet-Install.desktop)
+3. 从桌面的 **应用** 打开 **Install ToolJet / 安装 ToolJet**。Firefox 会显示此次构建的完整提交号，核对后点 **安装 ToolJet**。Firefox 首次提示翻译此页时，先点 **Cancel** 关闭翻译提示。等到出现 **ToolJet 已安装** 后，可以删除下载的安装包。更新时使用同一流程。
+4. 在 Dopame OS `20261208-2` 上，安装后请先从桌面菜单退出登录，再重新登录，随后从 **应用** 打开 **ToolJet**。首次启动会解包并初始化数据库。请保持窗口打开，直到出现 **Set up your admin account**。在有其他负载的四核虚拟机上，这一步曾超过半小时。创建管理员及工作区的操作见下文。
+
+### 开发者安装与构建
+
+CI 另提供用 acdev 构建的原始应用目录，下载项形如 `package-<提交号>`。解压后，选择包含 `package.json`、`backend` 和 `web` 的目录，运行 `acdev install /实际路径/tooljet.acde` 并保留该目录。Dopame OS `20261208-2` 的默认桌面缺少 ZIP 图形处理程序。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
 
 构建发行包时运行以下命令。
 
