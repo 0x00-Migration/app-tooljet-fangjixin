@@ -12,9 +12,9 @@ ToolJet CE 固定在 `v4.0.9-lts`，提交为 `1e72a29cc98fde832628eb7a69ef297d6
 
 1. 把发布包解压到要保留的位置。在解压后的应用目录内可以看到 `package.json`、`backend` 和 `web`。
 2. 在 Dopame OS 终端运行 `acdev install /实际路径/tooljet.acde`，将参数换成解压后的应用目录。请保留解压目录，acdev 可以通过符号链接注册预构建包。 [Dopame 本机安装文档](https://docs.dopame.ai/zh/guide/install/)
-3. 在桌面的 **应用**中选择 **ToolJet**。若启动器还没显示 ToolJet，重新登录 Dopame 桌面，再打开 **应用**。初次启动会解包、初始化内置数据库并执行迁移，测试虚拟机上需要几分钟。等到 **Set up your admin account** 出现后，按界面创建管理员和工作区。
+3. 安装或更新后，退出并重新登录 Dopame 桌面，再从 **应用** 打开 **ToolJet**。在已有的桌面会话里，启动器可能已显示图标，打开时仍提示 `Failed to fetch`。初次启动会解包、初始化内置数据库并执行迁移，耗时取决于磁盘和 CPU。在同时运行其他负载的 4 核测试虚拟机上，冷启动超过了半小时。请保持窗口打开，等到 **Set up your admin account** 出现后，按界面创建管理员和工作区。
 
-在测试使用的 Dopame OS `20261205T020004Z` 中，应用商店搜索 ToolJet 返回「无结果」，「文件」将 `.acde` 当作普通目录打开。本发行包当前通过上面的命令安装。
+在 Dopame OS `20261208-2` 的干净桌面上，双击下载的 ZIP 会提示没有能打开 `application/zip` 的程序。使用这版系统时，可先在另一台电脑解压，把完整的应用目录复制到 Dopame，再执行第 2 步。也可以在 Dopame 终端运行 `unzip ToolJet.zip -d tooljet.acde` 解压。在 `20261205T020004Z` 上，应用商店搜索 ToolJet 返回「无结果」，「文件」将 `.acde` 当作普通目录打开。
 
 构建发行包时运行以下命令。
 
@@ -35,7 +35,7 @@ python3 scripts/check-package.py
 - 管理员与工作区初始化在本地保存。包内默认停用 ToolJet 遥测，并在初始化时跳过 ToolJet Hub 的订阅请求。 [运行时补丁](patches/ce_runtime.py)
 - **支持直接打开或刷新编辑器和发布链接。** 首次开户完成后在同一个窗口打开默认应用。对 `/my-workspace/apps/<id>`、`/applications/<id>` 等页面的 HTML 请求，从安装目录读取固定的前端入口。API 和静态资源路径仍由各自的处理器响应。 [适配补丁](patches/ce_runtime.py)
 - 把数据源驱动改为用到时加载。发行包省去需要另外授权的 IBM DB2、SAP HANA 客户端，以及 Pyodide 的可选科学计算包。核心流程使用内置的 ToolJet Database。 [驱动补丁](patches/ce_runtime.py)
-- 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。窗口共用应用级后端，编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
+- 将原版预览和发布链接接入 Dopame 的多窗口接口，并在工作区首页增加“打开已发布应用”。同时打开的窗口使用同一份数据库。编辑器和发布页从应用根目录加载脚本、样式和备用图标。 [窗口适配](web/dopame-window.js) · [应用配置](acde.config.jsonc)
 - 修正两个在桌面复验中遇到的问题。Dopame 在拖动预览绘制前收到放手事件时，编辑器用该事件的位置将组件对齐到画布网格。数据库模型先导出共享枚举，再载入相互引用的实体，使全新安装能按任一加载顺序执行迁移。 [适配补丁](patches/ce_runtime.py) · [模型加载回归测试](tests/migration-entities.test.mjs)
 - 修正启动页的错误分支：原 catch 里的分支永远不成立（状态元素始终存在），网络错误会无限重试；现在连续 3 次失败后显示中文错误并停止轮询。 [启动页](src/startup-page.mjs)
 - 新增随包交付的 **企业中心**。它在同一个 Dopame 应用窗口内从 `/dopame-ent/` 提供，复用 ToolJet 的登录 Cookie、工作区成员和角色表；网关按路径把 `/dopame-ent` 转到独立的企业服务，其余请求仍交给原版 ToolJet。企业状态保存在随包 PostgreSQL 的 `dopame_ent` schema，业务行写入真实的 ToolJet Database 表 `purchase_requests`，没有第二套用户系统。 [企业服务](src/enterprise/service.mjs) · [身份校验](src/enterprise/auth.mjs) · [网关路由](src/supervisor.mjs)
@@ -76,11 +76,11 @@ python3 scripts/check-package.py
 
 ### 1. 创建管理员和工作区
 
-在全新安装的首屏填写姓名、邮箱和密码，点 **Sign up**。输入工作区名称并点 **Continue**。若进入 **Sign in**，用刚创建的管理员登录。从工作区的 **My App → Edit** 打开第一个应用。
+在全新安装的首屏填写姓名、邮箱和密码，点 **Sign up**。输入工作区名称并点 **Continue**，默认应用的编辑器会在当前窗口打开。以后可从工作区的 **My App → Edit** 重新进入编辑器。若再次出现 **Sign in**，用刚创建的管理员登录。
 
 ### 2. 拖组件搭表单（Form 字段）
 
-打开左侧 **Components** 面板，从 Rocket 2.0 组件库把 **Form** 和 **Data Table** 拖到画布上。选中表单，在 Properties 面板检查：
+打开左侧 **Components** 面板，从 Rocket 2.0 组件库把 **Form** 和 **Data Table** 拖到画布上的不同位置。选中表单，在 Properties 面板检查：
 
 - **Title**：`Contact us`
 - **Fields**（JSON 数组）：`name`（text，必填）、`email`（email，必填）、`topic`（select）、`message`（textarea）
@@ -120,7 +120,7 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 在第二个窗口填表单并提交，回到原窗口，重新运行 `listSubmissions`，可以看到第二个窗口写入的记录。
 
-> 说明：组件在画布上重叠时，位于下层的组件按钮会被上层组件遮住而无法点击。拖动画布组件调整位置后即可操作，这与发布页无关。
+发布页沿用已发布版本的组件位置。如果表格遮住了表单的提交按钮，在可编辑的草稿中把两个组件移开，保存并重新发布。
 
 ## 保存与恢复
 
@@ -128,10 +128,11 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 ## 已知问题
 
+- 发布页使用社区版随包提供的样式。此版本的上游服务尚未实现工作区自定义 CSS。
 - 从版本菜单选择 **Release** 并确认后再打开发布链接。直接打开未发布的应用可能停留在 Loading。
 - 第二个窗口需要 Dopame 桌面会话。独立开发会话的 `apps.open` 会返回 `501 unsupported`。
+- 在 Dopame OS 中关闭承载数据库服务的窗口，其他已打开的窗口需要等待服务重新启动。在这段时间里，编辑器可能显示 HTTP 503。总管动作遇到应用明确报告服务正在启动时会等待，取消动作会结束等待。若提交表单时遇到错误，待服务恢复后先在数据库中核对记录，再决定是否重填。 [原生桌面复现](https://github.com/0x00-Community/acdev/issues/58#issuecomment-7529437846)
 - 测试虚拟机偶尔没能显示系统已经启动的窗口。先从桌面的任务概览检查 ToolJet 窗口，再从应用启动器或工作区的 **打开已发布应用** 重试。
-- 重叠的画布组件可能遮挡按钮，可以在编辑器中拖动组件调整位置。
 - CE 原版的 `GET /api/custom-styles/app` 可能返回 `500 Method not implemented`；该接口用于自定义样式。
 - 系统缺少中文字体时，企业中心和用户输入的中文字可能显示为方框。
 - 模型绑定和待办管理位于企业中心。发布页通过上面的 Run JavaScript 查询使用这些能力。
@@ -141,14 +142,21 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 
 ## 总管
 
-先在 Dopame 桌面打开 ToolJet 并登录。注册和工作区表单使用上游的按钮与输入框。“打开已发布应用”提供有名称的按钮、带标签的输入框和状态提示。
+首次启动时，在 **Set up your admin account** 填写姓名、邮箱、密码，点 **Sign up**，再填写工作区名称并点 **Continue**。已有账号可直接登录工作区。
+
+在编辑器里打开 **Components**，搜索 `Form` 和 `Data Table`。把 **Add Form to canvas** 和 **Add Data Table to canvas** 分别拖到 **Page canvas**。也可以用 Tab 选中组件按钮，按 Enter 将其放在已有组件下方。两种操作都使用 ToolJet 原版的画布保存流程。
+
+点 **连接表单与数据表**，选择同一页的 Form 和 Data Table。展开 **新建内置数据表**，填写小写表名并点 **创建数据表**，或选择已有的 `id`、`message` 表。点 **保存表单绑定**，对话框会显示保存的查询名。此操作会设置所选表格的数据和列，并连接表单提交、写入成功和页面加载三个事件。表单需有名为 `message` 的字段。原表单已有其他提交操作时，界面会提示先检查 Events。
+
+关闭对话框，重新进入编辑器查看绑定。从 **App versions** 打开版本菜单，按前文步骤发布。点 **打开已发布应用**，在编辑器内会自动填入当前发布链接，再点 **在新窗口打开**。第二个窗口填写表单的必填项并提交，使用不同的消息编号，回到原窗口的 **Database** 打开该表核对。
 
 | 动作 | 作用 |
 | --- | --- |
 | `workspace-status` | 查看当前登录工作区的 ID。 |
-| `inspect-app-draft` | 按应用 ID 查看当前编辑版本、页面 ID 和组件名称。应用 ID 可从编辑器地址中的 `/apps/<id>` 取得。 |
-| `add-message-form` | 在指定编辑版本和页面添加带必填 Message 字段的 Rocket 2.0 表单，并返回已保存组件 ID。在编辑器重新打开页面后可见。可在编辑器中为提交事件绑定所需查询。 |
+| `list-workspace-apps`、`inspect-app-draft` | 按名称分页查找应用，再用返回的应用 ID 读取草稿版本、页面 ID、组件名称和类型。 |
+| `add-message-form`、`add-data-table` | 在指定草稿页面添加带必填 Message 字段的 Rocket 表单和结果表格，每次返回已保存的组件 ID。 |
+| `list-database-tables`、`connect-form-table` | 查内置表名称和 ID。传入草稿、页面、组件名以及表 ID，把提交和列表接到真实 ToolJet 查询，并复读已保存的事件。 |
 | `create-message-table`、`add-table-message`、`find-table-message` | 创建含 `id` 和 `message` 的内置表，按表 ID 写入消息，并按返回的行 ID 读回。也可从工作区的 **Database** 打开表查看。 |
 | `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。新窗口仍在启动时，返回实例 ID 和 `starting`。 |
 
-动作使用当前窗口的登录会话，请求由 ToolJet 原有的工作区权限校验处理。写入和发布受 Dopame 的动作审批约束。 [配置](acde.config.jsonc)
+在总管面板可以说「在我的工作区找到 My App，在它的可编辑草稿里添加留言表单和数据表格，新建内置表 `team_messages` 并连接它们。发布这个版本，在另一个窗口打开。」需要核对数据时，请总管按返回的表 ID 和行 ID 读回填写的消息。首次注册使用界面。动作遵循当前账号的工作区权限和 Dopame 的审批。 [动作声明](acde.config.jsonc) · [平台选手指南](https://0x00.community/zh-CN/events/star-hunter/guide/)

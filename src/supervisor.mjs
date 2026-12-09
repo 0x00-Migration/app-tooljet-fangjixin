@@ -4,12 +4,13 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { databases, processes } from './services.mjs'
 import { installationSecrets, unpack } from './installation.mjs'
+import { routeRequests } from './http-routing.mjs'
 import { startupPage } from './startup-page.mjs'
 import { enterpriseService } from './enterprise/service.mjs'
 import { listen, probe, relay, tryServiceLease } from './window-backend.mjs'
 
-async function waitFor(path, stopped) {
-  const deadline = Date.now() + 180000
+async function waitFor(path, stopped, timeout) {
+  const deadline = Date.now() + timeout
   while (!stopped() && Date.now() < deadline) {
     if (await probe(path)) return
     await delay(150)
@@ -44,7 +45,11 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     const page = (req.headers.accept || '').includes('text/html')
     res.setHeader('Cache-Control', 'no-store')
     if (!page) {
-      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2', Connection: 'close' })
+      // Only this handler can confirm that the request never reached ToolJet.
+      res.writeHead(503, {
+        'Content-Type': 'application/json', 'Retry-After': '2', Connection: 'close',
+        'X-ToolJet-Readiness': status.failed ? 'failed' : 'starting',
+      })
       return res.end(JSON.stringify(status))
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' })
@@ -54,7 +59,7 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     if (/^\/dopame-ent(?:[/?]|$)/.test(path)) return enterpriseReady ? enterpriseSocket : bootSocket
     return ready ? service : bootSocket
   }
-  const gateway = relay(path => lease ? route(path) : sharedSocket, bootSocket)
+  const gateway = relay(() => sharedSocket, bootSocket)
   function fail(error) {
     if (stopping || failed) return
     failed = true; ready = false
@@ -65,8 +70,12 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
   async function close() {
     if (stopping) return
     stopping = true
-    gateway.close(); startup.close(); startup.closeAllConnections?.()
+    gateway.close()
+    gateway.closeAllConnections()
+    startup.close()
+    startup.closeAllConnections?.()
     shared?.close()
+    shared?.closeAllConnections()
     await Promise.allSettled([group.stop(), enterprise?.close()])
     await lease?.close()
   }
@@ -86,7 +95,7 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     }
     if (stopping) return
     state = '正在准备 ToolJet 社区版文件'
-    shared = relay(route)
+    shared = routeRequests(route)
     await listen(shared, sharedSocket)
     const [base, native] = await Promise.all([unpack(runtime, data), unpack(runtime, data, 'native')])
     if (stopping) return
@@ -99,9 +108,11 @@ export async function supervise({ runtime, entry, data, sockets, port }) {
     if (stopping || failed) return
     state = '正在启动应用构建器'
     group.run(process.execPath, ['--no-install', entry, 'serve'], options, true)
-    await waitFor(service, () => failed || stopping)
+    // Nest loads the entire editor after migrations. A cold VM can still be
+    // making progress several minutes before it opens the HTTP socket.
+    await waitFor(service, () => failed || stopping, 15 * 60_000)
     startPostgrest()
-    await waitFor(appEnv.TOOLJET_POSTGREST_SOCKET, () => failed || stopping)
+    await waitFor(appEnv.TOOLJET_POSTGREST_SOCKET, () => failed || stopping, 3 * 60_000)
     ready = true
     console.info('[tooljet] ToolJet CE, PostgreSQL, Redis and PostgREST are ready')
     try {

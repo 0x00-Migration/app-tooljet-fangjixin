@@ -124,6 +124,19 @@
   })
 
   function mount() {
+    // The enterprise console also registers actions, and has its own navigation.
+    if (location.pathname.startsWith('/dopame-ent/')) return
+    const editorId = () => location.pathname.match(/^\/[^/]+\/apps\/([0-9a-f-]{36})(?:\/|$)/i)?.[1]
+    const binding = document.createElement('button')
+    binding.type = 'button'
+    binding.textContent = '连接表单与数据表'
+    binding.style.cssText = 'position:fixed;bottom:10px;right:150px;z-index:1100;border:1px solid #c3c9d4;border-radius:6px;background:white;color:#263247;padding:5px 10px;font:13px system-ui;cursor:pointer'
+    binding.hidden = true
+    let closeBinding
+    import('/editor-bindings.mjs').then(({ mountEditorBindings }) => {
+      closeBinding = mountEditorBindings(binding, (...args) => nativeOpen?.(...args))
+      refresh()
+    }).catch(error => console.warn('ToolJet could not load the form connection dialog', error.message))
     const enterprise = document.createElement('button')
     enterprise.type = 'button'
     enterprise.textContent = 'Enterprise Console'
@@ -146,6 +159,7 @@
     trigger.textContent = '打开已发布应用'
     trigger.style.cssText = 'position:fixed;bottom:10px;right:16px;z-index:1100;border:1px solid #c3c9d4;border-radius:6px;background:white;color:#263247;padding:5px 10px;font:13px system-ui;cursor:pointer'
     const dialog = document.createElement('dialog')
+    dialog.setAttribute('aria-label', '打开已发布应用')
     dialog.style.cssText = 'max-width:390px;border:1px solid #ccd1db;border-radius:8px;padding:20px;font:14px system-ui;color:#253047'
     dialog.innerHTML = '<form method="dialog"><label>ToolJet 已发布应用链接<input name="path" required placeholder="/applications/…" style="display:block;width:100%;margin:10px 0;padding:6px"></label><p role="status"></p><button type="button">取消</button> <button type="submit">在新窗口打开</button></form>'
     const form = dialog.querySelector('form')
@@ -158,15 +172,32 @@
       try { await native; await openPath(path); dialog.close() }
       catch { message.textContent = '打开失败，请检查链接并重试。' }
     }
-    trigger.onclick = () => { message.textContent = ''; dialog.showModal(); form.elements.path.focus() }
+    trigger.onclick = async () => {
+      message.textContent = ''
+      form.elements.path.value = ''
+      dialog.showModal()
+      form.elements.path.focus()
+      const appId = editorId()
+      if (!appId) return
+      try {
+        const { createToolJetOperations } = await import('/tooljet-actions.mjs')
+        const result = await createToolJetOperations(nativeOpen).get('inspect-app-draft')({ appId }, { signal: new AbortController().signal })
+        if (dialog.open && !form.elements.path.value && result.ok && result.output.releasedPath) {
+          form.elements.path.value = result.output.releasedPath
+        }
+      } catch { /* A link can still be entered manually. */ }
+    }
     function refresh() {
       const path = location.pathname
       const workspace = /^\/[\w-]+(?:\/(?:home|apps))?\/?$/.test(path)
       const visible = path === '/' || workspace && !/^\/(setup|login|signup|onboarding)(?:\/|$)/.test(path)
-      trigger.hidden = !visible
+      const inEditor = !!editorId()
+      trigger.hidden = !visible && !inEditor
       enterprise.hidden = !visible
+      binding.hidden = !inEditor || !closeBinding
+      if (!inEditor) closeBinding?.()
     }
-    document.body.append(enterprise, trigger, dialog)
+    document.body.append(enterprise, trigger, binding, dialog)
     refresh()
     window.addEventListener('popstate', refresh)
     for (const name of ['pushState', 'replaceState']) {

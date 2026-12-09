@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-from artifacts import CACHE, ROOT, checksum, fetch
+from artifacts import BRIDGE_ASSETS, CACHE, ROOT, checksum, fetch
 
 LOCK = json.loads((ROOT / "scripts/tooljet-image.lock.json").read_text())
 sys.path.insert(0, str(ROOT / "patches"))
@@ -119,7 +119,7 @@ def assemble(output):
                         package.addfile(info, data)
         if found != REQUIRED:
             raise ValueError("Missing ToolJet files: " + str(REQUIRED - found))
-        for script in ("dopame-window.js", "tooljet-actions.mjs"):
+        for script in BRIDGE_ASSETS:
             add_file(package, tarfile.TarInfo(FRONT + script), (ROOT / "web" / script).read_bytes())
 
 
