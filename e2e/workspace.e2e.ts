@@ -65,6 +65,9 @@ test('creates a workspace and saves dragged form components in Dopame', { timeou
     await navigate(login)
   }
   await waitForPage([palette, defaultApp], 120000, 'The administrator can open the first app')
+  await expect.poll(() => window.evaluate<string>(
+    "fetch('/api/session').then(response => response.json()).then(session => session.current_organization_name)"
+  ), { timeout: 30000 }).toBe('Dopame Workshop')
   if (!await palette.isVisible()) {
     await defaultApp.hover()
     await navigate(window.locator('[data-cy="my-app-card"] [data-cy="edit-button"]'))

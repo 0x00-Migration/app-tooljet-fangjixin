@@ -123,6 +123,48 @@ PATCHES = {
          "q=u.H1.getState().getGhostDragPosition() || dopameCanvasDrop,z=q.e"),
     ],
     "frontend/build/2567.c490630f.chunk.js": [
+        # WorkspaceNameForm suggests a name after two asynchronous uniqueness checks.
+        # Only suggest it while the field is untouched. Later edits also own their validation.
+        ('ew=_sliced_to_array((0,et.useState)(!0),2),eO=ew[0],eE=ew[1],eS=',
+         'ew=_sliced_to_array((0,et.useState)(!!ep),2),eO=ew[0],eE=ew[1],eS='),
+        ('ek=ej[0],eI=ej[1];(0,et.useEffect)(function(){ey.workspaceName',
+         'ek=ej[0],eI=ej[1];const workspaceRevision=et.useRef(0);'
+         '(0,et.useEffect)(function(){let active=true;ey.workspaceName'),
+        ('case 1:return o=W.sent(),eb({workspaceName:o}),eE(!0),[2]}})})()},[eu.email,V]);',
+         '''case 1:
+              o=W.sent();
+              if (active && workspaceRevision.current === 0) { eb({workspaceName:o}); eE(true); }
+              return [2];
+          }})})();return () => { active=false; };},[eu.email,V]);'''),
+        ('isWorkspaceNameUnique=function isWorkspaceNameUnique(o){return _async_to_generator(function(){var V,W;'
+         'return _ts_generator(this,function(Y){switch(Y.label){case 0:return Y.trys.push([0,2,,3]),[4,(0,es.fC)(o)];'
+         'case 1:return Y.sent(),ev(""),[2,!0];case 2:return V=Y.sent(),W={status:!1,errorMsg:(null==V?void 0:V.error)||'
+         '"An unknown error occurred"},ev(W.errorMsg),[2,!1];case 3:return[2]}})})()}',
+         '''isWorkspaceNameUnique=async function(name, revision) {
+             try {
+                 await (0,es.fC)(name);
+                 return true;
+             } catch (error) {
+                 if (revision === workspaceRevision.current) ev(error?.error || "An unknown error occurred");
+                 return false;
+             }
+         }'''),
+        ('onChange:function onChange(o){var V;return V=o.target.value,_async_to_generator(function(){var o;'
+         'return _ts_generator(this,function(W){switch(W.label){case 0:if(eb(function(o){return _object_spread_props('
+         '_object_spread({},o),_define_property({},"workspaceName",V))}),eI(!0),""!==V.trim())return[3,1];'
+         'return ev("Workspace name is required"),eE(!1),[3,3];case 1:return[4,isWorkspaceNameUnique(V)];'
+         'case 2:o=W.sent(),eE(o),W.label=3;case 3:return[2]}})})()},name:"workspaceName"',
+         '''onChange:async function(event) {
+             const name=event.target.value;
+             const revision=++workspaceRevision.current;
+             eb({workspaceName:name});
+             eI(true);
+             eE(false);
+             if (!name.trim()) { ev("Workspace name is required"); return; }
+             ev("");
+             const valid=await isWorkspaceNameUnique(name, revision);
+             if (revision === workspaceRevision.current) eE(valid);
+         },name:"workspaceName"'''),
         ('eo.createElement("img",{src:"assets/images/tj-logo.svg"})',
          'eo.createElement("img",{src:"/assets/images/tj-logo.svg"})'),
         ('et.createElement("img",{src:"assets/images/tj-logo.svg",style:{padding:"0px"}})',

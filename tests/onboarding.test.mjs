@@ -10,6 +10,79 @@ const metadataUtil = 'server/dist/src/modules/meta/util.service.js'
 const onboardingChunk = 'frontend/build/2567.c490630f.chunk.js'
 const paletteChunk = 'frontend/build/3719.a091bdfa.chunk.js'
 
+test('workspace setup keeps the entered name and its validation when older lookups finish', async () => {
+  const { stdout } = await exec('tar', ['-xOzf', release.pathname, onboardingChunk], { maxBuffer: 20 * 1024 * 1024 })
+  const self = {}
+  runInNewContext(stdout, { self })
+  const factory = self.rspackChunkfrontend[0][1][540533]
+  const state = [], pending = new Map()
+  let cursor = 0, initialEffect
+  const react = {
+    useState(initial) {
+      const at = cursor++
+      if (!(at in state)) state[at] = initial
+      return [state[at], value => { state[at] = typeof value === 'function' ? value(state[at]) : value }]
+    },
+    useRef(initial) {
+      const at = cursor++
+      return state[at] ??= { current: initial }
+    },
+    useEffect(callback) { initialEffect ??= callback },
+    createElement(type, props, child) { return { props, child } },
+  }
+  // The pinned Rspack factory imports React, the two stores and the name lookup.
+  const imports = {
+    296540: react,
+    535312: { A: () => ({}) }, 515857: { A: () => ({ adminDetails: { email: 'admin@example.test' } }) },
+    255807: { w() {} },
+    587372: { fC: name => new Promise((resolve, reject) => pending.set(name, { resolve, reject })) },
+  }
+  const load = id => imports[id] || {}
+  load.a = (_, initialize) => initialize(dependencies => dependencies, error => { if (error) throw error })
+  const component = {}
+  factory({}, component, load)
+  function render() { cursor = 0; return component.A() }
+  const enter = value => render().child.props.onChange({ target: { value } })
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+
+  render()
+  initialEffect()
+  const first = enter('Earlier choice')
+  const latest = enter('Design Studio')
+  pending.get('Design Studio').resolve()
+  await latest
+  pending.get('Earlier choice').reject({ error: 'Already used' })
+  await first
+  pending.get('My workspace').resolve()
+  await tick()
+  pending.get("Example's workspace").resolve()
+  await tick()
+  const saved = render()
+  assert.equal(saved.child.props.value, 'Design Studio')
+  assert.equal(saved.child.props.error, '')
+  assert.equal(saved.props.isFormValid, true)
+
+  const older = enter('Another choice')
+  await enter('')
+  pending.get('Another choice').resolve()
+  await older
+  const cleared = render()
+  assert.equal(cleared.child.props.value, '')
+  assert.equal(cleared.child.props.error, 'Workspace name is required')
+  assert.equal(cleared.props.isFormValid, false)
+
+  state.length = 0
+  initialEffect = undefined
+  render()
+  initialEffect()
+  pending.get('My workspace').resolve()
+  await tick()
+  pending.get("Example's workspace").resolve()
+  await tick()
+  assert.equal(render().child.props.value, "Example's workspace")
+  assert.equal(render().props.isFormValid, true)
+})
+
 test('published CE pages load the packaged logo from the root and use the built-in stylesheet', async () => {
   const chunks = ['frontend/build/main.49dec6af.js', onboardingChunk, 'frontend/build/5683.8b064f2a.chunk.js']
   const { stdout } = await exec('tar', ['-xOzf', release.pathname, ...chunks], { maxBuffer: 24 * 1024 * 1024 })
