@@ -176,3 +176,32 @@ test('a failed overlapping refresh does not discard a successful model update', 
   await older
   assert.match(await page.locator('#m-models h3').textContent(), /Published update/)
 })
+
+test('legacy edits visible before their storage event determine the next purchase', options, async t => {
+  const sent = []
+  const page = await consolePage(t, (path, req) => {
+    if (path !== '/offline/submit') return
+    const { requestNo, amount } = req.postDataJSON()
+    sent.push([requestNo, amount])
+    return { json: { status: 'synced' } }
+  })
+  const key = 'dopame-offline:user:work:enterprise-console'
+  await page.evaluate(key => {
+    const row = (id, amount) => ({ id, requestNo: id, amount, status: '待同步' })
+    const rows = [row('removed-id', 1), row('edited-id', 2), row('first-id', 3)]
+    localStorage.setItem(key, JSON.stringify(rows))
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const send = window.fetch.bind(window)
+    window.fetch = async (url, options) => {
+      const res = await send(url, options)
+      if (String(url).endsWith('/offline/submit') && JSON.parse(options.body).requestNo === 'first-id') {
+        frame.contentWindow.localStorage.setItem(key, JSON.stringify([row('edited-id', 20), rows[2]]))
+      }
+      return res
+    }
+  }, key)
+  await page.locator('[data-tab=offline]').click()
+  await page.evaluate(() => document.getElementById('o-sync').onclick())
+  assert.deepEqual(sent, [['first-id', 3], ['edited-id', 20]])
+})

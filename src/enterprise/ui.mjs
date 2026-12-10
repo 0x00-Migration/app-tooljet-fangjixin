@@ -122,13 +122,14 @@ export function enterpriseScript() {
   function parseQueueItem(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
   }
-  function legacyQueue(key) {
-    return new Map(parseQueueItem(key, []).map(item => [item.id, item]))
+  function legacyQueue(raw) {
+    try { return new Map((JSON.parse(raw) || []).map(item => [item.id, item])) }
+    catch { return new Map() }
   }
   function loadQueue(legacy) {
     if (!state.user) return []
     const key = queueKey()
-    const items = legacy ? new Map(legacy) : legacyQueue(key)
+    const items = legacy ? new Map(legacy) : legacyQueue(localStorage.getItem(key))
     for (let index = 0; index < localStorage.length; index++) {
       const itemKey = localStorage.key(index)
       if (!itemKey?.startsWith(key + ':')) continue
@@ -292,17 +293,25 @@ export function enterpriseScript() {
     $('o-sync').disabled = true
     try {
       const scope = queueKey(), attempted = new Set()
-      let progressed
+      let rescan
       do {
-        progressed = false
-        const revision = queueRevision, legacy = legacyQueue(scope)
+        rescan = false
+        const revision = queueRevision
+        const legacyRaw = localStorage.getItem(scope), legacy = legacyQueue(legacyRaw)
         for (const entry of loadQueue(legacy)) {
           if (entry.status === '已同步' || attempted.has(entry.id)) continue
           // A different window can remove or confirm this row while we await the previous one.
-          const item = parseQueueItem(scope + ':' + entry.id, legacy.get(entry.id))
+          const stored = parseQueueItem(scope + ':' + entry.id, null)
+          if (!stored && legacy.has(entry.id) && localStorage.getItem(scope) !== legacyRaw) {
+            // Old windows edit one array. Its new contents can precede the storage event.
+            renderOffline()
+            rescan = true
+            break
+          }
+          const item = stored || legacy.get(entry.id)
           if (!item || item.status === '已同步') continue
           attempted.add(item.id)
-          progressed = true
+          rescan = true
           try {
             await api('/offline/submit', {
               clientSubmissionId: item.id, appId, expectedUserId: state.user.userId,
@@ -320,7 +329,7 @@ export function enterpriseScript() {
           if (revision !== queueRevision) break
         }
         // Reconcile once more after a drain to include arrivals whose storage event is still queued.
-      } while (progressed)
+      } while (rescan)
     } finally {
       isSyncing = false
       $('o-sync').disabled = false
