@@ -3,26 +3,34 @@
 // lookups. Anything only visible inside a dynamic expression is 待核对.
 const pendingPattern = /\{\{[^}]*\}\}/
 
-async function publishedApps(pools, workspace) {
+// API version IDs are lower-case UUIDs. Other values cannot match the
+// original strict comparison. NULL gives the same empty result in SQL.
+function exactUuid(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value) ? value : null
+}
+
+async function publishedApps(pools, workspace, appId) {
+  const byId = appId !== undefined
   // ToolJet CE records a release in apps.current_version_id and can leave
   // app_versions.status as DRAFT. The pointer matches the published viewer.
   const result = await pools.meta.query(`
     SELECT a.id AS app_id, v.id AS version_id, v.name AS version_name, 'PUBLISHED' AS status,
            COALESCE(v.app_name, a.name) AS app_name, v.published_at, a.slug
       FROM apps a JOIN app_versions v ON v.id=a.current_version_id AND v.app_id=a.id
-     WHERE a.organization_id=$1
-     ORDER BY COALESCE(v.app_name, a.name), v.name`, [workspace])
+     WHERE a.organization_id=$1${byId ? ' AND a.id=$2' : ''}
+     ORDER BY COALESCE(v.app_name, a.name), v.name`, byId ? [workspace, exactUuid(appId)] : [workspace])
   return result.rows
 }
 
-async function draftVersions(pools, workspace, appId) {
+async function draftVersions(pools, workspace, appId, versionId) {
   if (!appId) return []
+  const byId = versionId !== undefined
   const result = await pools.meta.query(`
     SELECT a.id AS app_id, v.id AS version_id, v.name AS version_name
       FROM app_versions v JOIN apps a ON a.id=v.app_id
      WHERE a.organization_id=$1 AND a.id=$2 AND v.id IS DISTINCT FROM a.current_version_id
-       AND v.status IS DISTINCT FROM 'PUBLISHED' AND NOT v.is_stub
-     ORDER BY v.updated_at DESC`, [workspace, appId])
+       AND v.status IS DISTINCT FROM 'PUBLISHED' AND NOT v.is_stub${byId ? ' AND v.id=$3' : ''}
+     ORDER BY v.updated_at DESC`, byId ? [workspace, appId, exactUuid(versionId)] : [workspace, appId])
   return result.rows
 }
 
@@ -171,7 +179,9 @@ export function dependencyRoutes(pools) {
       if (!ctx.actor.canPublish) throw Object.assign(new Error('Workspace admin or builder required'), { status: 403 })
       const { appId, versionId } = body || {}
       if (!appId || !versionId) throw Object.assign(new Error('Select an app and a saved draft'), { status: 400 })
-      const [current, drafts] = await Promise.all([publishedApps(pools, workspace), draftVersions(pools, workspace, appId)])
+      const [current, drafts] = await Promise.all([
+        publishedApps(pools, workspace, appId), draftVersions(pools, workspace, appId, versionId),
+      ])
       const live = current.find(app => app.app_id === appId)
       const draft = drafts.find(app => app.version_id === versionId)
       if (!live || !draft) throw Object.assign(new Error('Published app or draft not found'), { status: 404 })

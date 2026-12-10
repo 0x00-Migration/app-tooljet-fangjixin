@@ -28,28 +28,22 @@ export function offlineRoutes(pools, ensurePurchaseTable) {
         return { clientSubmissionId, duplicate: true, status: 'synced' }
       }
       const { tableId, schema } = await ensurePurchaseTable(workspace)
-      const client = await pools.data.connect()
-      try {
-        await client.query('BEGIN')
-        const inserted = await client.query(`
+      // Each request commits independently. A competing replay inserts no
+      // receipt and therefore no purchase; a failed purchase rolls both back.
+      const { rows: [result] } = await pools.data.query(`
+        WITH accepted AS (
           INSERT INTO dopame_ent.offline_submissions
             (client_submission_id,organization_id,user_id,app_id,payload,status,synced_at)
-          VALUES ($1,$2,$3,$4,$5,'synced',now()) ON CONFLICT DO NOTHING RETURNING id`,
-          [clientSubmissionId, workspace, actor.userId, appId,
-            JSON.stringify({ requestNo, amount, currency, note })])
-        if (inserted.rowCount) {
-          await client.query(`
-            INSERT INTO ${ident(schema)}.${ident(tableId)}
-              (request_no,applicant,amount,currency,status,approved_amount,note)
-            VALUES ($1,$2,$3,$4,'submitted',0,$5)`,
-            [requestNo, actor.name || actor.email, amount, currency || 'CNY', note || ''])
-        }
-        await client.query('COMMIT')
-        return { clientSubmissionId, duplicate: !inserted.rowCount, status: 'synced' }
-      } catch (error) {
-        await client.query('ROLLBACK').catch(() => {})
-        throw error
-      } finally { client.release() }
+          VALUES ($1,$2,$3,$4,$5,'synced',now()) ON CONFLICT DO NOTHING RETURNING id
+        ), purchase AS (
+          INSERT INTO ${ident(schema)}.${ident(tableId)}
+            (request_no,applicant,amount,currency,status,approved_amount,note)
+          SELECT $6,$7,$8,$9,'submitted',0,$10 FROM accepted
+        )
+        SELECT EXISTS(SELECT 1 FROM accepted) AS accepted`,
+        [clientSubmissionId, workspace, actor.userId, appId, JSON.stringify({ requestNo, amount, currency, note }),
+          requestNo, actor.name || actor.email, amount, currency || 'CNY', note || ''])
+      return { clientSubmissionId, duplicate: !result.accepted, status: 'synced' }
     }
 
     if (path === '/offline/queue' && method === 'GET') {

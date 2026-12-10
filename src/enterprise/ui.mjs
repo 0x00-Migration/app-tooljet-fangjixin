@@ -122,13 +122,18 @@ export function enterpriseScript() {
   function parseQueueItem(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
   }
-  function loadQueue() {
+  function legacyQueue(raw) {
+    try { return new Map((JSON.parse(raw) || []).map(item => [item.id, item])) }
+    catch { return new Map() }
+  }
+  function loadQueue(legacy, attempted) {
     if (!state.user) return []
     const key = queueKey()
-    const items = new Map(parseQueueItem(key, []).map(item => [item.id, item]))
+    const items = legacy ? new Map(legacy) : legacyQueue(localStorage.getItem(key))
     for (let index = 0; index < localStorage.length; index++) {
       const itemKey = localStorage.key(index)
       if (!itemKey?.startsWith(key + ':')) continue
+      if (attempted?.size && attempted.has(itemKey.slice(key.length + 1))) continue
       const item = parseQueueItem(itemKey, null)
       if (item?.id) items.set(item.id, item)
     }
@@ -136,7 +141,10 @@ export function enterpriseScript() {
   }
   function saveItem(item) {
     const key = queueKey() + ':' + item.id
-    if (parseQueueItem(key, null)?.status !== '已同步') localStorage.setItem(key, JSON.stringify(item))
+    const stored = parseQueueItem(key, null)
+    if (stored?.status === '已同步') return stored
+    localStorage.setItem(key, JSON.stringify(item))
+    return item
   }
   function newId() { return (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now() + '-' + Math.random().toString(36).slice(2)) }
 
@@ -164,10 +172,31 @@ export function enterpriseScript() {
     const data = await api('/models/tables'); state.tables = data.tables
     $('m-table').innerHTML = data.tables.map(t => '<option value="' + t.id + '">' + esc(t.table_name) + '</option>').join('')
   }
+  let modelOptions, modelRefresh = 0, lastRenderedRefresh = 0
   async function refreshModels() {
-    const [data, releases] = await Promise.all([api('/models'), api('/deps/releases')]); state.models = data.models
-    if (!state.models.length) { $('m-models').innerHTML = '<div class="empty">还没有发布任何模型。</div>'; return }
-    $('m-models').innerHTML = state.models.map(m => {
+    const refresh = ++modelRefresh
+    const [data, releases] = await Promise.all([api('/models'), api('/deps/releases')])
+    if (refresh < lastRenderedRefresh) return
+    const models = data?.models, apps = releases?.apps
+    if (!Array.isArray(models) || !Array.isArray(apps)) throw new Error('模型或已发布应用列表读取失败，请重试')
+    const list = $('m-models')
+    const options = models.length ? apps.map(a => '<option value="' + esc(a.app_id) + '">' + esc(a.app_name) + '</option>').join('') : undefined
+    if (!models.length) {
+      list.innerHTML = '<div class="empty">还没有发布任何模型。</div>'
+    } else if (modelOptions === options && state.models.length === models.length && JSON.stringify(state.models) === JSON.stringify(models)) {
+      // Reset editing controls as a full render would, keeping their native choices.
+      for (const select of list.querySelectorAll('select')) if (select.options.length && select.selectedIndex !== 0) select.selectedIndex = 0
+      for (const input of list.querySelectorAll('input')) if (input.value !== input.defaultValue) input.value = input.defaultValue
+      if (list.contains(document.activeElement)) document.activeElement.blur()
+    } else {
+      renderModelCards(list, models, options)
+    }
+    state.models = models
+    modelOptions = options
+    lastRenderedRefresh = refresh
+  }
+  function renderModelCards(list, models, options) {
+    list.innerHTML = models.map(m => {
       const fields = (m.fields || []).map(f => '<span class="tag">' + esc(f.name) + ' · ' + esc(f.type) + '</span>').join('')
       const filters = (m.filters || []).map(f => '<span class="tag">' + esc(f.label || f.column) + '</span>').join('')
       const metric = m.metric ? '<span class="tag published">指标 ' + esc(m.metric.name) + ' = ' + esc(m.metric.aggregate) + '(' + esc(m.metric.column) + ')' + (m.metric.unit ? ' ' + esc(m.metric.unit) : '') + '</span>' : ''
@@ -177,12 +206,12 @@ export function enterpriseScript() {
         '<label>指标名称 <input data-role="metric" value="' + esc(m.metric?.name || '') + '"></label>' +
         '<button data-act="draft" data-id="' + m.id + '">保存为新草稿</button>' +
         '<button data-act="publish" data-id="' + m.id + '">发布当前版本</button>' +
-        '<select data-role="app" data-id="' + m.id + '">' + releases.apps.map(a => '<option value="' + a.app_id + '">' + esc(a.app_name) + '</option>').join('') + '</select>' +
+        '<select data-role="app" data-id="' + m.id + '">' + options + '</select>' +
         '<button data-act="bind" data-id="' + m.id + '">应用到绑定</button>' +
         '<button class="secondary" data-act="upgrade" data-id="' + m.id + '">升级绑定应用</button>' +
         '</div><div data-role="result" data-id="' + m.id + '"></div>')
     }).join('')
-    $('m-models').querySelectorAll('button[data-act]').forEach(button => button.onclick = async () => {
+    list.querySelectorAll('button[data-act]').forEach(button => button.onclick = async () => {
       const id = button.dataset.id, act = button.dataset.act
       try {
         if (act === 'draft') {
@@ -193,7 +222,7 @@ export function enterpriseScript() {
         if (act === 'publish') await api('/models/' + id + '/publish', {})
         if (act === 'upgrade') await api('/models/' + id + '/upgrade', {})
         if (act === 'bind') {
-          const select = $('m-models').querySelector('select[data-role="app"][data-id="' + id + '"]')
+          const select = list.querySelector('select[data-role="app"][data-id="' + id + '"]')
           if (!select || !select.value) { toast('先选择应用'); return }
           await api('/models/' + id + '/bind', { appId: select.value })
         }
@@ -239,37 +268,73 @@ export function enterpriseScript() {
       '<table><tr><th>时间</th><th>处理人</th><th>动作</th><th>原因</th></tr>' +
       r.history.map(h => '<tr><td>' + esc(h.created_at) + '</td><td>' + esc(h.actor) + '</td><td>' + esc(h.action) + '</td><td>' + esc(h.reason) + '</td></tr>').join('') + '</table>')).join('') : '<div class="empty">没有申请。</div>'
   }
+  function offlineDetails(item) {
+    return '<span class="tag ' + esc(item.status) + '">' + esc(item.status) + '</span> ' + esc(item.requestNo) + ' · ' + esc(item.amount) +
+      ' <code>' + esc(item.id) + '</code>' + (item.error ? '<p class="tag returned">' + esc(item.error) + '</p>' : '')
+  }
   function renderOffline() {
     const items = loadQueue()
     $('o-queue').innerHTML = items.length ? items.map(item =>
-      '<div class="card"><span class="tag ' + item.status + '">' + item.status + '</span> ' + esc(item.requestNo) + ' · ' + esc(item.amount) +
-      ' <code>' + esc(item.id) + '</code>' + (item.error ? '<p class="tag returned">' + esc(item.error) + '</p>' : '') + '</div>').join('') : '<div class="empty">本地队列为空。</div>'
+      '<div class="card" id="o-row-' + esc(item.id) + '">' + offlineDetails(item) + '</div>').join('') : '<div class="empty">本地队列为空。</div>'
   }
-  let isSyncing = false
+  function updateOfflineRow(item, statusOnly = false) {
+    const row = $('o-row-' + item.id)
+    if (!row) return renderOffline()
+    if (!statusOnly) { row.innerHTML = offlineDetails(item); return }
+    const tag = row.firstElementChild
+    tag.textContent = item.status
+    tag.className = 'tag ' + item.status
+    const reason = row.lastElementChild.tagName === 'P' ? row.lastElementChild : null
+    if (!item.error) { reason?.remove(); return }
+    const message = reason || document.createElement('p')
+    message.className = 'tag returned'
+    message.textContent = item.error
+    if (!reason) row.append(message)
+  }
+  let isSyncing = false, queueRevision = 0
   async function syncQueue() {
     if (!state.user || isSyncing) return
     isSyncing = true
     $('o-sync').disabled = true
     try {
-      const attempted = new Set()
-      let item
-      while ((item = loadQueue().find(entry => entry.status !== '已同步' && !attempted.has(entry.id)))) {
-        attempted.add(item.id)
-        try {
-          await api('/offline/submit', {
-            clientSubmissionId: item.id, appId, expectedUserId: state.user.userId,
-            requestNo: item.requestNo, amount: item.amount, currency: item.currency || 'CNY', note: item.note || '',
-          })
-          item.status = '已同步'
-          item.error = ''
-        } catch (error) {
-          const retryable = !error.status || error.status === 408 || error.status === 429 || error.status >= 500
-          item.status = retryable ? '待同步' : '需处理'
-          item.error = error.message
+      const scope = queueKey(), attempted = new Set()
+      let rescan
+      do {
+        rescan = false
+        const revision = queueRevision
+        const legacyRaw = localStorage.getItem(scope), legacy = legacyQueue(legacyRaw)
+        for (const entry of loadQueue(legacy, attempted)) {
+          if (entry.status === '已同步' || attempted.has(entry.id)) continue
+          // A different window can remove or confirm this row while we await the previous one.
+          const stored = parseQueueItem(scope + ':' + entry.id, null)
+          if (!stored && legacy.has(entry.id) && localStorage.getItem(scope) !== legacyRaw) {
+            // Old windows edit one array. Its new contents can precede the storage event.
+            renderOffline()
+            rescan = true
+            break
+          }
+          const item = stored || legacy.get(entry.id)
+          if (!item || item.status === '已同步') continue
+          attempted.add(item.id)
+          rescan = true
+          try {
+            await api('/offline/submit', {
+              clientSubmissionId: item.id, appId, expectedUserId: state.user.userId,
+              requestNo: item.requestNo, amount: item.amount, currency: item.currency || 'CNY', note: item.note || '',
+            })
+            item.status = '已同步'
+            item.error = ''
+          } catch (error) {
+            const retryable = !error.status || error.status === 408 || error.status === 429 || error.status >= 500
+            item.status = retryable ? '待同步' : '需处理'
+            item.error = error.message
+          }
+          const saved = saveItem(item)
+          updateOfflineRow(saved, saved === item)
+          if (revision !== queueRevision) break
         }
-        saveItem(item)
-        renderOffline()
-      }
+        // Reconcile once more after a drain to include arrivals whose storage event is still queued.
+      } while (rescan)
     } finally {
       isSyncing = false
       $('o-sync').disabled = false
@@ -294,7 +359,7 @@ export function enterpriseScript() {
     if (!state.user) return
     const item = { id: newId(), requestNo: $('o-no').value || 'OFF-' + Date.now(), amount: $('o-amount').value, note: $('o-note').value, status: '待同步', error: '' }
     if (!item.amount) { toast('请输入金额'); return }
-    try { saveItem(item); renderOffline() } catch (error) { toast('无法保存本地记录：' + error.message); return }
+    try { saveItem(item); queueRevision++; renderOffline() } catch (error) { toast('无法保存本地记录：' + error.message); return }
     toast('已保存到本地队列：待同步'); syncQueue().catch(error => toast(error.message))
   }
   $('o-sync').onclick = () => syncQueue().catch(error => toast(error.message))
@@ -336,7 +401,14 @@ export function enterpriseScript() {
     } catch (e) { toast(e.message) }
   }
   window.addEventListener('online', () => syncQueue().catch(error => toast(error.message)))
-  window.addEventListener('storage', event => { if (state.user && event.key?.startsWith(queueKey())) renderOffline() })
+  window.addEventListener('storage', event => {
+    if (!state.user || (event.storageArea && event.storageArea !== localStorage)) return
+    const scope = queueKey()
+    if (event.key !== null && event.key !== scope && !event.key.startsWith(scope + ':')) return
+    const item = event.key?.startsWith(scope + ':') && parseQueueItem(event.key, null)
+    if (item?.id && $('o-row-' + item.id)) updateOfflineRow(item)
+    else { queueRevision++; renderOffline() }
+  })
   refreshSession().catch(e => { $('who').textContent = '连接失败：' + e.message; toast(e.message) })
 })()`
 }

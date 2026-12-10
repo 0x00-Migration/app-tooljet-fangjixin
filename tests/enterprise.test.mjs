@@ -440,3 +440,57 @@ test('the enterprise metadata and business pools allow slow local connections', 
     await pools.close()
   }
 })
+
+test('impact preview requests only the selected release and saved draft', async () => {
+  const { dependencyRoutes } = await import('../src/enterprise/deps.mjs')
+  const meta = { query: async (sql, params) => {
+    if (sql.includes('FROM apps a JOIN app_versions v')) {
+      assert.deepEqual(params, [session, user])
+      return { rows: [{ app_id: user, version_id: workspaceA }] }
+    }
+    if (sql.includes('FROM app_versions v JOIN apps a')) {
+      assert.deepEqual(params, [session, user, workspaceB])
+      return { rows: [{ app_id: user, version_id: workspaceB }] }
+    }
+    return { rows: [] }
+  } }
+  const result = await dependencyRoutes({ meta })({ workspace: session, actor: { canPublish: true } },
+    '/deps/impact', 'POST', { appId: user, versionId: workspaceB })
+  assert.equal(result.baseline.appVersionId, workspaceA)
+  assert.equal(result.draft.appVersionId, workspaceB)
+})
+
+test('a fresh offline receipt and purchase use one atomic write statement', async () => {
+  const { offlineRoutes } = await import('../src/enterprise/offline.mjs')
+  const statements = []
+  const query = async sql => {
+    if (/SELECT id FROM dopame_ent\.offline_submissions/.test(sql)) return { rows: [], rowCount: 0 }
+    statements.push(sql)
+    return { rowCount: 1, rows: [{ accepted: true }] }
+  }
+  const data = { query, connect: async () => ({ query, release() {} }) }
+  const route = offlineRoutes({ data }, async () => ({ schema: 'workspace_' + workspaceA, tableId: workspaceB }))
+  const result = await route({ workspace: workspaceA, actor: { userId: user, name: 'Reviewer' } },
+    '/offline/submit', 'POST', { appId: 'enterprise-console', expectedUserId: user,
+      clientSubmissionId: 'receipt-0001', requestNo: 'PO-1', amount: 12 })
+  assert.deepEqual(result, { clientSubmissionId: 'receipt-0001', duplicate: false, status: 'synced' })
+  assert.equal(statements.length, 1, 'durable commit round trips')
+  assert.match(statements[0], /INSERT INTO dopame_ent\.offline_submissions/)
+  assert.ok(statements[0].includes('INSERT INTO "workspace_' + workspaceA + '"."' + workspaceB + '"'))
+})
+
+test('impact preview preserves the draft-not-found response for noncanonical version IDs', async () => {
+  const { dependencyRoutes } = await import('../src/enterprise/deps.mjs')
+  const meta = { query: async (sql, params) => {
+    if (sql.includes('FROM apps a JOIN app_versions v')) return { rows: [{ app_id: user, version_id: workspaceA }] }
+    assert.deepEqual(params, [session, user, null])
+    return { rows: [{ app_id: user, version_id: workspaceB }] }
+  } }
+  const preview = dependencyRoutes({ meta })
+  for (const versionId of ['not-a-uuid', 17]) {
+    await assert.rejects(preview({ workspace: session, actor: { canPublish: true } }, '/deps/impact', 'POST', { appId: user, versionId }),
+      { status: 404, message: 'Published app or draft not found' })
+  }
+  await assert.rejects(preview({ workspace: session, actor: { canPublish: false } }, '/deps/impact', 'POST', {}),
+    { status: 403, message: 'Workspace admin or builder required' })
+})
