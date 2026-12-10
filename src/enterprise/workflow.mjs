@@ -2,19 +2,22 @@
 // business rows all live in tooljet_db so state transitions are transactional.
 import { ident, transaction } from './db.mjs'
 
-const history = async (client, workspace, instanceId) => {
+async function instanceViews(client, workspace, rows) {
+  if (!rows.length) return []
   const result = await client.query(
-    `SELECT actor, action, reason, created_at FROM dopame_ent.approval_history
-      WHERE organization_id=$1 AND instance_id=$2 ORDER BY created_at, id`, [workspace, instanceId])
-  return result.rows
+    `SELECT instance_id, actor, action, reason, created_at FROM dopame_ent.approval_history
+      WHERE organization_id=$1 AND instance_id=ANY($2::uuid[]) ORDER BY instance_id, created_at, id`,
+    [workspace, rows.map(row => row.id)])
+  const history = new Map(rows.map(row => [row.id, []]))
+  for (const { instance_id, ...event } of result.rows) history.get(instance_id).push(event)
+  return rows.map(row => ({
+    id: row.id, requestNo: row.request_no, applicant: row.applicant,
+    amount: Number(row.amount), currency: row.currency, status: row.status,
+    note: row.note, createdAt: row.created_at, updatedAt: row.updated_at, history: history.get(row.id),
+  }))
 }
 
-const instanceView = async (client, workspace, row) => ({
-  id: row.id, requestNo: row.request_no, applicant: row.applicant,
-  amount: Number(row.amount), currency: row.currency, status: row.status,
-  note: row.note, createdAt: row.created_at, updatedAt: row.updated_at,
-  history: await history(client, workspace, row.id),
-})
+const instanceView = async (client, workspace, row) => (await instanceViews(client, workspace, [row]))[0]
 
 export function workflowRoutes(pools, ensurePurchaseTable) {
   return async (ctx, path, method, body) => {
@@ -99,7 +102,7 @@ export function workflowRoutes(pools, ensurePurchaseTable) {
         `SELECT * FROM dopame_ent.workflow_instances
           WHERE organization_id=$1 AND (applicant_id=$2 OR approver_id=$2) ORDER BY created_at DESC LIMIT 100`,
         [workspace, actor.userId])
-      return { requests: await Promise.all(result.rows.map(row => instanceView(pools.data, workspace, row))) }
+      return { requests: await instanceViews(pools.data, workspace, result.rows) }
     }
 
     const decide = /^\/workflow\/todos\/([^/]+)\/(approve|return)$/.exec(path)

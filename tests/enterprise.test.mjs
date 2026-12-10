@@ -34,10 +34,9 @@ test('authorize reuses ToolJet session, membership and role tables and scopes th
   const calls = []
   const pools = { meta: { query: async (sql, params) => {
     calls.push([sql, params])
-    if (sql.includes('FROM user_sessions')) return { rowCount: 1, rows: [{ user_id: user, expiry: '2099-01-01' }] }
-    if (sql.includes('FROM organization_users')) return { rowCount: 1, rows: [{ status: 'active' }] }
-    if (sql.includes('permission_groups')) return { rows: [{ name: 'admin' }] }
-    return { rows: [{ email: 'a@b.test', first_name: 'A', last_name: 'B' }] }
+    return { rowCount: 1, rows: [{
+      user_id: user, expiry: '2099-01-01', member_status: 'active', roles: ['admin'], first_name: 'A', last_name: 'B',
+    }] }
   } } }
   const req = { headers: { cookie: 'tj_auth_token=' + token({ username: user, sessionId: session, organizationIds: [workspaceA, workspaceB] }), 'tj-workspace-id': workspaceB } }
   const result = await authorize(req, secret, pools)
@@ -45,8 +44,9 @@ test('authorize reuses ToolJet session, membership and role tables and scopes th
   assert.equal(result.workspace, workspaceB)
   assert.equal(result.isAdmin, true)
   assert.equal(result.canPublish, true)
-  assert.ok(calls.some(([sql, params]) => sql.includes('user_sessions') && params[0] === session))
-  assert.ok(calls.some(([sql, params]) => sql.includes('organization_users') && params[0] === workspaceB))
+  assert.equal(calls.length, 1, 'one session lookup, including workspace membership and roles')
+  assert.deepEqual(calls[0][1], [session, workspaceB])
+  assert.equal(result.name, 'A B')
 })
 
 test('authorize rejects a workspace the session is not a member of', async () => {
@@ -69,6 +69,18 @@ test('authorize rejects malformed session IDs before touching PostgreSQL', async
 test('SQL identifiers are quoted so workspace ids and table ids cannot inject SQL', () => {
   assert.equal(ident('workspace_123'), '"workspace_123"')
   assert.equal(ident('a"b'), '"a""b"')
+})
+
+test('an existing provisioned purchase table is opened without running DDL or taking its provisioning lock', async () => {
+  const { ensurePurchaseTable } = await import('../src/enterprise/db.mjs')
+  const columns = { request_no: user }
+  const meta = { query: async () => ({ rows: [{ id: session, configurations: { columns: { column_names: columns } }, linked: true }] }) }
+  const data = {
+    query: async () => ({ rows: [{ ready: true }] }),
+    connect: async () => assert.fail('an existing table should not enter a DDL transaction'),
+  }
+  const table = await ensurePurchaseTable({ meta, data }, workspaceA)
+  assert.deepEqual(table, { schema: 'workspace_' + workspaceA, tableId: session, tableName: 'purchase_requests', columns })
 })
 
 test('a bound application reads the published snapshot and rejects a missing snapshot', async () => {
@@ -101,7 +113,7 @@ test('the enterprise console is self contained and exposes all four feature tabs
   const page = enterprisePage()
   for (const name of ['数据模型', '审批与待办', '应用依赖', '离线录入']) assert.ok(page.includes(name), name)
   const script = enterpriseScript()
-  for (const endpoint of ['/models', '/workflow/submit', '/deps/apps', '/offline/submit'])
+  for (const endpoint of ['/models', '/workflow/submit', '/deps/overview', '/offline/submit'])
     assert.ok(script.includes(endpoint), endpoint)
   assert.ok(script.includes('localStorage'), 'offline queue persists locally')
   assert.ok(!script.includes("/offline/unavailable"), "sync always uses the actual destination")
@@ -118,12 +130,12 @@ test('dependency preview uses the actual published and draft versions', async ()
       return { rows: sql.includes("v.status='PUBLISHED'") ? [] : [base] }
     }
     if (sql.includes('FROM app_versions v JOIN apps')) return { rows: [draft] }
-    if (sql.includes('FROM data_sources')) return { rows: [{ id: user, kind: 'tooljetdb' }, { id: session, kind: 'restapi' }] }
+    if (sql.includes('FROM data_sources')) return { rows: [{ id: user, kind: 'tooljetdb', app_version_id: null }, { id: session, kind: 'restapi', app_version_id: null }] }
     if (sql.includes('FROM internal_tables')) return { rows: [{ id: user, table_name: 'purchases' }] }
-    if (sql.includes('FROM data_queries')) return { rows: [
-      { name: 'primary', data_source_id: user, options: { table_id: user } },
-      ...(params[0] === workspaceB ? [{ name: 'dynamic', data_source_id: user, options: { table_id: '{{variables.tableId}}' } }] : []),
-    ] }
+    if (sql.includes('FROM data_queries')) return { rows: [params[0]].flat().flatMap(id => [
+      { app_version_id: id, name: 'primary', data_source_id: user, options: { table_id: user } },
+      ...(id === workspaceB ? [{ app_version_id: id, name: 'dynamic', data_source_id: user, options: { table_id: '{{variables.tableId}}' } }] : []),
+    ]) }
     throw new Error(sql)
   } }
   const data = { query: async () => ({ rows: [] }) }
@@ -137,6 +149,89 @@ test('dependency preview uses the actual published and draft versions', async ()
   assert.deepEqual(result.impact.added, [])
   assert.deepEqual(result.impact.invalid, [])
   assert.equal(result.impact.needsReview[0].query, 'dynamic')
+})
+
+test('published dependency lists batch metadata and isolate version-local sources', async () => {
+  const { dependencyRoutes } = await import('../src/enterprise/deps.mjs')
+  const apps = [{ app_id: user, version_id: workspaceA }, { app_id: session, version_id: workspaceB }]
+  const calls = []
+  const pools = { meta: { query: async (sql, args) => {
+    calls.push(sql)
+    if (sql.includes('FROM apps')) return { rows: apps }
+    if (sql.includes('FROM internal_tables')) return { rows: [] }
+    if (sql.includes('FROM data_sources')) {
+      assert.equal(args[0], workspaceA)
+      return { rows: [
+        { id: 'shared', name: 'Common', type: 'default', kind: 'restapi', app_version_id: null },
+        { id: 'private', name: 'Local', type: 'default', kind: 'restapi', app_version_id: workspaceA },
+      ] }
+    }
+    assert.match(sql, /FROM data_queries/)
+    return { rows: [args[0]].flat().flatMap(id => ['shared', 'private'].map(source => ({
+      name: source, app_version_id: id, data_source_id: source, options: {},
+    }))) }
+  } } }
+  const handle = dependencyRoutes(pools)
+  for (const path of ['/deps/apps', '/deps/assets', '/deps/invalid', '/deps/overview']) {
+    calls.length = 0
+    const result = await handle({ workspace: workspaceA }, path, 'GET')
+    assert.ok(calls.length <= 4, path + ' executed ' + calls.length + ' metadata queries')
+    assert.ok(result, path + ' must return its dependency view')
+    if (result.apps) {
+      assert.deepEqual(result.apps[1].dependencies.dataSources, [{ id: 'shared', name: 'Common', type: 'default', kind: 'restapi' }])
+      assert.equal(result.apps[1].dependencies.invalidReferences[0].ref, 'private')
+    }
+    if (result.assets) assert.deepEqual(result.assets.map(asset => asset.usedBy.length), [2, 1])
+    if (result.references) assert.deepEqual(result.references.map(item => item.versionId), [workspaceB])
+  }
+  calls.length = 0
+  assert.deepEqual(await handle({ workspace: workspaceA }, '/deps/releases', 'GET'), { apps })
+  assert.equal(calls.length, 1, 'binding choices only need the released version list')
+})
+
+test('the models tab becomes usable without fetching hidden tabs', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const nodes = new Map(), requests = []
+  const get = id => {
+    if (!nodes.has(id)) nodes.set(id, { innerHTML: '', querySelectorAll: () => [] })
+    return nodes.get(id)
+  }
+  const replies = {
+    '/session': { workspace: workspaceA, roles: ['admin'] },
+    '/models/tables': { tables: [] }, '/models': { models: [] }, '/deps/releases': { apps: [] },
+  }
+  runInNewContext(enterpriseScript(), {
+    URLSearchParams, location: { search: '' }, window: { addEventListener() {} },
+    document: { getElementById: get, querySelectorAll: () => [] },
+    localStorage: { length: 0, getItem: () => null },
+    fetch: async url => {
+      const name = url.replace('/dopame-ent/api', '')
+      requests.push(name)
+      if (!(name in replies)) return new Promise(() => {})
+      return { ok: true, json: async () => replies[name] }
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(get('m-models').innerHTML, /还没有发布任何模型/)
+  assert.deepEqual(requests.sort(), Object.keys(replies).sort())
+})
+
+test('workflow lists fetch ordered histories for all visible requests in one batch', async () => {
+  const { workflowRoutes } = await import('../src/enterprise/workflow.mjs')
+  let calls = 0
+  const data = { query: async (sql, params) => {
+    calls++
+    assert.equal(params[0], workspaceA)
+    if (sql.includes('FROM dopame_ent.workflow_instances')) return { rows: [{ id: session }, { id: user }] }
+    const all = [
+      { instance_id: session, action: 'submitted' },
+      { instance_id: session, action: 'approved' },
+    ]
+    return { rows: all.filter(row => [params[1]].flat().includes(row.instance_id)) }
+  } }
+  const { requests } = await workflowRoutes({ data })({ workspace: workspaceA, actor: { userId: user } }, '/workflow/requests', 'GET')
+  assert.equal(calls, 2)
+  assert.deepEqual(requests.map(row => row.history), [[{ action: 'submitted' }, { action: 'approved' }], []])
 })
 
 test('a CE release can be bound to a model while its version status is DRAFT', async () => {

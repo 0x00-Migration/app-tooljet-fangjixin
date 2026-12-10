@@ -15,7 +15,7 @@ const BASE = '/dopame-ent'
 
 function send(res, status, body, type = 'application/json') {
   const data = type.startsWith('text/') || type.includes('javascript') ? body : JSON.stringify(body)
-  res.writeHead(status, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' })
+  res.writeHead(status, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(data)
 }
 

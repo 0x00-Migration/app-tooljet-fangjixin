@@ -1,4 +1,4 @@
-import { createServer, request } from 'node:http'
+import { Agent, createServer, request } from 'node:http'
 import { connect } from 'node:net'
 
 function endToEndHeaders(headers) {
@@ -13,10 +13,13 @@ function endToEndHeaders(headers) {
 // The outer socket relay handles Dopame's half-close. Here HTTP framing lets
 // each request on a browser connection select its own application service.
 export function routeRequests(route) {
+  const agents = new Map()
   const server = createServer((req, res) => {
+    const socketPath = route(req.url)
+    if (!agents.has(socketPath)) agents.set(socketPath, new Agent({ keepAlive: true, maxFreeSockets: 8 }))
     const upstream = request({
-      socketPath: route(req.url), path: req.url, method: req.method,
-      headers: endToEndHeaders(req.headers), agent: false,
+      socketPath, path: req.url, method: req.method,
+      headers: endToEndHeaders(req.headers), agent: agents.get(socketPath),
     }, response => {
       res.writeHead(response.statusCode, endToEndHeaders(response.headers))
       response.on('error', () => res.destroy())
@@ -29,7 +32,7 @@ export function routeRequests(route) {
       res.end('ToolJet 服务正在重新连接。')
     })
     req.on('error', () => upstream.destroy())
-    res.on('close', () => upstream.destroy())
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy() })
     req.pipe(upstream)
   })
 
@@ -54,6 +57,8 @@ export function routeRequests(route) {
   server.closeAllConnections = () => {
     closeHttp()
     for (const client of upgrades) client.destroy()
+    for (const agent of agents.values()) agent.destroy()
+    agents.clear()
   }
   return server
 }
