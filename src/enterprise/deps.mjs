@@ -26,36 +26,45 @@ async function draftVersions(pools, workspace, appId) {
   return result.rows
 }
 
-// Build a dependency set from real metadata rows for one app version.
-async function collect(pools, workspace, appId, versionId) {
+async function withDependencies(pools, workspace, versions) {
+  if (!versions.length) return []
+  const ids = versions.map(app => app.version_id)
   const [sources, queries, tables] = await Promise.all([
     pools.meta.query(
-      `SELECT id,name,type,kind FROM data_sources WHERE organization_id=$1 AND (app_version_id=$2 OR app_version_id IS NULL)`,
-      [workspace, versionId]),
+      `SELECT id,name,type,kind,app_version_id FROM data_sources
+        WHERE organization_id=$1 AND (app_version_id=ANY($2::uuid[]) OR app_version_id IS NULL)`, [workspace, ids]),
     pools.meta.query(
-      `SELECT dq.id,dq.name,dq.data_source_id,dq.options
-         FROM data_queries dq WHERE dq.app_version_id=$1`, [versionId]),
+      `SELECT dq.app_version_id,dq.name,dq.data_source_id,dq.options
+         FROM data_queries dq WHERE dq.app_version_id=ANY($1::uuid[])`, [ids]),
     pools.meta.query(
       `SELECT id,table_name FROM internal_tables WHERE organization_id=$1 AND deleted_at IS NULL`, [workspace]),
   ])
   const tableMap = new Map(tables.rows.map(table => [table.id, table.table_name]))
   const sourceMap = new Map(sources.rows.map(source => [source.id, source]))
+  const byVersion = new Map(ids.map(id => [id, []]))
+  for (const query of queries.rows) byVersion.get(query.app_version_id).push(query)
+  return versions.map(app => ({
+    ...app, dependencies: dependenciesFor(app.app_id, app.version_id, byVersion.get(app.version_id), sourceMap, tableMap),
+  }))
+}
+
+function dependenciesFor(appId, versionId, queries, sourceMap, tableMap) {
   const dataSources = []
   const internalTables = []
   const structured = []
   const invalid = []
   const needsReview = []
-  for (const query of queries.rows) {
+  for (const query of queries) {
     const reference = { appId, versionId, query: query.name }
     const source = sourceMap.get(query.data_source_id)
-    if (query.data_source_id && !source) {
+    if (query.data_source_id && (!source || (source.app_version_id !== null && source.app_version_id !== versionId))) {
       invalid.push({ ...reference, kind: 'data_source', ref: query.data_source_id })
+      continue
     }
-    if (source) {
-      dataSources.push(source)
-      structured.push({ ...reference, kind: 'data_source', ref: source.id, name: source.name })
-    }
-    if (source?.kind !== 'tooljetdb') continue
+    if (!source) continue
+    dataSources.push({ id: source.id, name: source.name, type: source.type, kind: source.kind })
+    structured.push({ ...reference, kind: 'data_source', ref: source.id, name: source.name })
+    if (source.kind !== 'tooljetdb') continue
     const options = query.options || {}
     const joins = options.join_table?.joins || []
     const targets = [
@@ -106,38 +115,31 @@ function diff(before, after) {
   }
 }
 
+function assetIndex(apps) {
+  const index = new Map()
+  for (const app of apps) {
+    const deps = app.dependencies
+    const register = (kind, item) => {
+      const key = kind + ':' + item.id
+      if (!index.has(key)) index.set(key, { kind, id: item.id, name: item.name, usedBy: [] })
+      index.get(key).usedBy.push({ appId: app.app_id, appName: app.app_name, versionId: app.version_id, versionName: app.version_name })
+    }
+    deps.dataSources.forEach(item => register('data_source', item))
+    deps.internalTables.forEach(item => register('internal_table', item))
+  }
+  return [...index.values()]
+}
+
 export function dependencyRoutes(pools) {
   return async (ctx, path, method, body) => {
     const { workspace } = ctx
-    if (path === '/deps/apps' && method === 'GET') {
-      const apps = await publishedApps(pools, workspace)
-      const result = []
-      for (const app of apps) result.push({ ...app, dependencies: await collect(pools, workspace, app.app_id, app.version_id) })
-      return { apps: result }
-    }
-    if (path === '/deps/assets' && method === 'GET') {
-      const apps = await publishedApps(pools, workspace)
-      const index = new Map()
-      for (const app of apps) {
-        const deps = await collect(pools, workspace, app.app_id, app.version_id)
-        const register = (kind, item) => {
-          const key = kind + ':' + item.id
-          if (!index.has(key)) index.set(key, { kind, id: item.id, name: item.name, usedBy: [] })
-          index.get(key).usedBy.push({ appId: app.app_id, appName: app.app_name, versionId: app.version_id, versionName: app.version_name })
-        }
-        deps.dataSources.forEach(item => register('data_source', item))
-        deps.internalTables.forEach(item => register('internal_table', item))
-      }
-      return { assets: [...index.values()] }
-    }
-    if (path === '/deps/invalid' && method === 'GET') {
-      const apps = await publishedApps(pools, workspace)
-      const invalid = []
-      for (const app of apps) {
-        const deps = await collect(pools, workspace, app.app_id, app.version_id)
-        invalid.push(...deps.invalidReferences, ...deps.needsReview)
-      }
-      return { references: invalid }
+    if (path === '/deps/releases' && method === 'GET') return { apps: await publishedApps(pools, workspace) }
+    if (method === 'GET' && ['/deps/apps', '/deps/assets', '/deps/invalid', '/deps/overview'].includes(path)) {
+      const apps = await withDependencies(pools, workspace, await publishedApps(pools, workspace))
+      if (path === '/deps/apps') return { apps }
+      if (path === '/deps/assets') return { assets: assetIndex(apps) }
+      const references = apps.flatMap(({ dependencies }) => [...dependencies.invalidReferences, ...dependencies.needsReview])
+      return path === '/deps/invalid' ? { references } : { apps, assets: assetIndex(apps), references }
     }
     if (path === '/deps/drafts' && method === 'POST') {
       if (!ctx.actor.canPublish) throw Object.assign(new Error('Workspace admin or builder required'), { status: 403 })
@@ -154,9 +156,10 @@ export function dependencyRoutes(pools) {
       if (!appId || !versionId) throw Object.assign(new Error('appId and versionId are required'), { status: 400 })
       const choices = kind === 'published' ? await publishedApps(pools, workspace)
         : kind === 'draft' ? await draftVersions(pools, workspace, appId) : []
-      if (!choices.some(app => app.app_id === appId && app.version_id === versionId))
+      const choice = choices.find(app => app.app_id === appId && app.version_id === versionId)
+      if (!choice)
         throw Object.assign(new Error('Matching app version not found in this workspace'), { status: 404 })
-      const dependencies = await collect(pools, workspace, appId, versionId)
+      const [{ dependencies }] = await withDependencies(pools, workspace, [choice])
       const result = await pools.data.query(`
         INSERT INTO dopame_ent.dependency_snapshots
           (organization_id,app_id,app_version_id,kind,dependencies,note,captured_by)
@@ -172,10 +175,7 @@ export function dependencyRoutes(pools) {
       const live = current.find(app => app.app_id === appId)
       const draft = drafts.find(app => app.version_id === versionId)
       if (!live || !draft) throw Object.assign(new Error('Published app or draft not found'), { status: 404 })
-      const [baseline, target] = await Promise.all([
-        collect(pools, workspace, appId, live.version_id),
-        collect(pools, workspace, appId, draft.version_id),
-      ])
+      const [{ dependencies: baseline }, { dependencies: target }] = await withDependencies(pools, workspace, [live, draft])
       return {
         appId,
         baseline: { appId, appVersionId: live.version_id, kind: 'published', dependencies: baseline },

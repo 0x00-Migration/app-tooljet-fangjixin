@@ -149,6 +149,10 @@ CREATE TABLE IF NOT EXISTS dopame_ent.offline_submissions (
   synced_at timestamptz,
   UNIQUE (organization_id, user_id, app_id, client_submission_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_workflow_instances_parties ON dopame_ent.workflow_instances (organization_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_approval_tasks_assignee ON dopame_ent.approval_tasks (organization_id, assignee_id, status);
+CREATE INDEX IF NOT EXISTS idx_approval_history_instance ON dopame_ent.approval_history (organization_id, instance_id, created_at, id);
 `
 
 export async function bootstrapControl(pools) {
@@ -156,14 +160,56 @@ export async function bootstrapControl(pools) {
   // Idempotent forward migration for installations created before app_id was a
   // free-form identifier (a ToolJet app id or the console identifier).
   await pools.data.query(`ALTER TABLE dopame_ent.offline_submissions ALTER COLUMN app_id TYPE text USING app_id::text`)
+  // The ToolJet editor can already be saving changes while this service starts.
+  // Each concurrent build must run in its own transaction. PostgreSQL leaves
+  // an invalid index behind if a build is interrupted during window shutdown.
+  const indexes = [
+    ['dopame_idx_apps_org', 'apps', 'organization_id'],
+    ['dopame_idx_sources_org_version', 'data_sources', 'organization_id, app_version_id'],
+    ['dopame_idx_queries_version', 'data_queries', 'app_version_id'],
+  ]
+  const { rows } = await pools.meta.query(`
+    SELECT c.relname AS name, t.relname AS table_name, i.indisvalid AS valid
+      FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+     WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY($1::name[])`, [indexes.map(([name]) => name)])
+  for (const [name, table, columns] of indexes) {
+    const found = rows.find(row => row.name === name && row.table_name === table)
+    if (found?.valid) continue
+    if (found) await pools.meta.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${ident(name)}`)
+    await pools.meta.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${ident(name)} ON public.${ident(table)} (${columns})`)
+  }
 }
 
 // Create a genuine ToolJet Database table (the purchase requisition business
 // table) the same way ToolJet registers an internal table. Physical rows live
 // in tooljet_db under workspace_<orgId>. Metadata lives in tooljet_ce.
+async function provisionedPurchaseTable(meta, data, organizationId) {
+  const { rows: [table] } = await meta.query(`
+    SELECT t.id, t.configurations,
+           (EXISTS (SELECT 1 FROM internal_table_relations WHERE id=t.id)
+            OR NOT EXISTS (SELECT 1 FROM app_environments WHERE organization_id=$1)
+            OR NOT EXISTS (SELECT 1 FROM organization_git_sync_branches WHERE organization_id=$1 AND is_default)) AS linked
+      FROM internal_tables t
+     WHERE t.organization_id=$1 AND t.table_name='purchase_requests' AND t.deleted_at IS NULL LIMIT 1`, [organizationId])
+  const columns = table?.configurations?.columns?.column_names
+  if (!table?.linked || !columns) return null
+  const schema = 'workspace_' + organizationId
+  const { rows: [access] } = await data.query(`
+    SELECT has_table_privilege(r.oid, c.oid, 'SELECT') AND has_table_privilege(r.oid, c.oid, 'INSERT')
+       AND has_table_privilege(r.oid, c.oid, 'UPDATE') AND has_table_privilege(r.oid, c.oid, 'DELETE') AS ready
+      FROM pg_roles r, pg_class c WHERE r.rolname=$1 AND c.oid=to_regclass($2)`,
+    ['user_' + organizationId, businessTable(organizationId, table.id)])
+  return access?.ready ? { tableId: table.id, schema, tableName: 'purchase_requests', columns } : null
+}
+
 export async function ensurePurchaseTable(pools, organizationId) {
+  const existing = await provisionedPurchaseTable(pools.meta, pools.data, organizationId)
+  if (existing) return existing
   return transaction(pools.data, async data => {
     await data.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, ['dopame-purchase:' + organizationId])
+    // Another window may have finished provisioning while this one waited.
+    const ready = await provisionedPurchaseTable(pools.meta, data, organizationId)
+    if (ready) return ready
     const meta = await pools.meta.query(
       `SELECT id,configurations FROM internal_tables WHERE organization_id=$1 AND table_name='purchase_requests' AND deleted_at IS NULL LIMIT 1`,
       [organizationId])
@@ -198,8 +244,7 @@ export async function ensurePurchaseTable(pools, organizationId) {
     const roleName = 'user_' + organizationId
     const role = await data.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [roleName])
     if (!role.rowCount) await data.query(`CREATE ROLE ${ident(roleName)} LOGIN`)
-    for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
-      await data.query(`GRANT ${privilege} ON ${ident(schemaName)}.${ident(tableId)} TO ${ident(roleName)}`)
+    await data.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${ident(schemaName)}.${ident(tableId)} TO ${ident(roleName)}`)
 
     // Attach the table to the development environment so ToolJet queries it.
     const env = await pools.meta.query(

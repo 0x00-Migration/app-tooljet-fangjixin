@@ -96,6 +96,8 @@ export function enterpriseScript() {
   const workspace = new URLSearchParams(location.search).get('workspace')
   const appId = 'enterprise-console'
   const state = { user: null, models: [], tables: [], apps: [], approvers: [] }
+  const tabLoads = new Map()
+  let activeTab = 'models'
   const $ = id => document.getElementById(id)
   const toast = message => { const t=$('toast'); t.textContent=message; t.style.display='block'; clearTimeout(toast.timer); toast.timer=setTimeout(()=>t.style.display='none',5000) }
   const api = async (path, body) => {
@@ -143,7 +145,19 @@ export function enterpriseScript() {
     $('o-save').disabled = false
     $('o-sync').disabled = false
     $('who').textContent = state.user.name + ' · ' + state.user.email + ' · ' + state.user.roles.join(',')
-    await Promise.all([refreshTables(), refreshApps().then(refreshModels), refreshApprovers(), refreshWorkflow(), renderOffline()])
+    await loadTab(activeTab).catch(error => toast(error.message))
+  }
+
+  function loadTab(tab) {
+    if (!state.user) return
+    if (!tabLoads.has(tab)) {
+      const load = { models: () => Promise.all([refreshTables(), refreshModels()]),
+        workflow: () => Promise.all([refreshApprovers(), refreshWorkflow()]),
+        deps: refreshApps, offline: renderOffline }[tab]
+      const pending = Promise.resolve().then(load).catch(error => { tabLoads.delete(tab); throw error })
+      tabLoads.set(tab, pending)
+    }
+    return tabLoads.get(tab)
   }
 
   async function refreshTables() {
@@ -151,7 +165,7 @@ export function enterpriseScript() {
     $('m-table').innerHTML = data.tables.map(t => '<option value="' + t.id + '">' + esc(t.table_name) + '</option>').join('')
   }
   async function refreshModels() {
-    const data = await api('/models'); state.models = data.models
+    const [data, releases] = await Promise.all([api('/models'), api('/deps/releases')]); state.models = data.models
     if (!state.models.length) { $('m-models').innerHTML = '<div class="empty">还没有发布任何模型。</div>'; return }
     $('m-models').innerHTML = state.models.map(m => {
       const fields = (m.fields || []).map(f => '<span class="tag">' + esc(f.name) + ' · ' + esc(f.type) + '</span>').join('')
@@ -163,7 +177,7 @@ export function enterpriseScript() {
         '<label>指标名称 <input data-role="metric" value="' + esc(m.metric?.name || '') + '"></label>' +
         '<button data-act="draft" data-id="' + m.id + '">保存为新草稿</button>' +
         '<button data-act="publish" data-id="' + m.id + '">发布当前版本</button>' +
-        '<select data-role="app" data-id="' + m.id + '">' + state.apps.map(a => '<option value="' + a.app_id + '">' + esc(a.app_name) + '</option>').join('') + '</select>' +
+        '<select data-role="app" data-id="' + m.id + '">' + releases.apps.map(a => '<option value="' + a.app_id + '">' + esc(a.app_name) + '</option>').join('') + '</select>' +
         '<button data-act="bind" data-id="' + m.id + '">应用到绑定</button>' +
         '<button class="secondary" data-act="upgrade" data-id="' + m.id + '">升级绑定应用</button>' +
         '</div><div data-role="result" data-id="' + m.id + '"></div>')
@@ -188,7 +202,7 @@ export function enterpriseScript() {
     })
   }
   async function refreshApps() {
-    const data = await api('/deps/apps'); state.apps = data.apps
+    const data = await api('/deps/overview'); state.apps = data.apps
     $('d-app').innerHTML = data.apps.map(a => '<option value="' + a.app_id + '">' + esc(a.app_name) + ' / ' + esc(a.version_name) + '</option>').join('')
     $('d-apps').innerHTML = data.apps.length ? data.apps.map(a => {
       const deps = a.dependencies
@@ -197,15 +211,13 @@ export function enterpriseScript() {
         deps.structuredConfig.map(s => '<span class="tag">配置 ' + esc(s.query) + ' → ' + esc(s.name || s.ref) + '</span>').join('')
       return card(esc(a.app_name) + ' · ' + esc(a.version_name), '<div>' + (items || '<span class="muted">无依赖</span>') + '</div>')
     }).join('') : '<div class="empty">还没有已发布应用。</div>'
-    await refreshDrafts()
-    const assets = await api('/deps/assets')
-    $('d-assets').innerHTML = assets.assets.length ? assets.assets.map(a =>
+    $('d-assets').innerHTML = data.assets.length ? data.assets.map(a =>
       '<div class="card"><b>' + esc(a.name) + '</b> <span class="tag">' + esc(a.kind) + '</span><ul>' +
       a.usedBy.map(u => '<li>' + esc(u.appName) + ' · ' + esc(u.versionName) + '</li>').join('') + '</ul></div>').join('') : '<div class="empty">无资产反查结果。</div>'
-    const invalid = await api('/deps/invalid')
-    $('d-invalid').innerHTML = invalid.references.length ? invalid.references.map(r =>
+    $('d-invalid').innerHTML = data.references.length ? data.references.map(r =>
       '<div class="card"><span class="tag ' + (r.kind === 'expression' ? '待核对' : 'returned') + '">' + (r.kind === 'expression' ? '待核对' : '失效引用') + '</span> ' +
       esc(r.appId) + ' / ' + esc(r.versionId) + ' / 查询 ' + esc(r.query) + ' → <code>' + esc(r.ref) + '</code> ' + esc(r.note || '') + '</div>').join('') : '<div class="empty">未发现失效引用。</div>'
+    await refreshDrafts()
   }
   async function refreshApprovers() {
     const data = await api('/approvers'); state.approvers = data.approvers
@@ -266,7 +278,9 @@ export function enterpriseScript() {
 
   document.querySelectorAll('#tabs button').forEach(button => button.onclick = () => {
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b === button))
-    document.querySelectorAll('.tab').forEach(section => section.hidden = section.id !== 'tab-' + button.dataset.tab)
+    activeTab = button.dataset.tab
+    document.querySelectorAll('.tab').forEach(section => section.hidden = section.id !== 'tab-' + activeTab)
+    if (state.user) loadTab(activeTab).catch(error => toast(error.message))
   })
   $('m-create').onclick = async () => {
     try { await api('/models', { name: $('m-name').value, tableId: $('m-table').value }); toast('草稿已创建'); await refreshModels() }

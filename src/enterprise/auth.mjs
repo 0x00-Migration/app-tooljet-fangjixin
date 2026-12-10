@@ -41,39 +41,30 @@ export async function authorize(req, secret, pools) {
   if (!payload.username || !payload.sessionId || !uuid.test(payload.username) || !uuid.test(payload.sessionId))
     throw Object.assign(new Error('Invalid session payload'), { status: 401 })
 
-  const session = await pools.meta.query(
-    `SELECT user_id, expiry FROM user_sessions WHERE id=$1`, [payload.sessionId])
-  if (!session.rowCount) throw Object.assign(new Error('Session not found'), { status: 401 })
-  if (new Date(session.rows[0].expiry).getTime() < Date.now())
-    throw Object.assign(new Error('Session expired'), { status: 401 })
-  if (session.rows[0].user_id !== payload.username)
-    throw Object.assign(new Error('Session mismatch'), { status: 401 })
-
   const organizations = Array.isArray(payload.organizationIds) ? payload.organizationIds : []
   const workspace = req.headers['tj-workspace-id'] || req.headers['x-dopame-workspace'] ||
     (organizations.length === 1 ? organizations[0] : null)
-  if (typeof workspace !== 'string' || !uuid.test(workspace) || !organizations.includes(workspace))
+  const allowed = typeof workspace === 'string' && uuid.test(workspace) && organizations.includes(workspace)
+  const { rows: [session] } = await pools.meta.query(
+    `SELECT s.user_id, s.expiry, ou.status AS member_status, u.email, u.first_name, u.last_name,
+            ARRAY(SELECT pg.name::text FROM permission_groups pg JOIN group_users gu ON gu.group_id=pg.id
+                   WHERE gu.user_id=s.user_id AND pg.organization_id=$2) AS roles
+       FROM user_sessions s
+       LEFT JOIN organization_users ou ON ou.user_id=s.user_id AND ou.organization_id=$2
+       LEFT JOIN users u ON u.id=s.user_id WHERE s.id=$1`, [payload.sessionId, allowed ? workspace : null])
+  if (!session) throw Object.assign(new Error('Session not found'), { status: 401 })
+  if (new Date(session.expiry).getTime() < Date.now()) throw Object.assign(new Error('Session expired'), { status: 401 })
+  if (session.user_id !== payload.username) throw Object.assign(new Error('Session mismatch'), { status: 401 })
+  if (!allowed)
     throw Object.assign(new Error('Workspace not in session'), { status: 403 })
-
-  const member = await pools.meta.query(
-    `SELECT status FROM organization_users WHERE organization_id=$1 AND user_id=$2`,
-    [workspace, payload.username])
-  if (!member.rowCount || member.rows[0].status !== 'active')
+  if (session.member_status !== 'active')
     throw Object.assign(new Error('Not a workspace member'), { status: 403 })
-
-  const roles = await pools.meta.query(
-    `SELECT pg.name FROM permission_groups pg
-       JOIN group_users gu ON gu.group_id=pg.id
-      WHERE gu.user_id=$1 AND pg.organization_id=$2`,
-    [payload.username, workspace])
-  const names = roles.rows.map(row => row.name)
-  const user = await pools.meta.query(
-    `SELECT email, first_name, last_name FROM users WHERE id=$1`, [payload.username])
+  const names = session.roles
 
   return {
     userId: payload.username,
-    email: user.rows[0]?.email || payload.sub,
-    name: [user.rows[0]?.first_name, user.rows[0]?.last_name].filter(Boolean).join(' ') || payload.sub,
+    email: session.email || payload.sub,
+    name: [session.first_name, session.last_name].filter(Boolean).join(' ') || payload.sub,
     workspace,
     roles: names,
     isAdmin: names.includes('admin'),
