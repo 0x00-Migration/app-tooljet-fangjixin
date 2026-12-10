@@ -483,7 +483,7 @@ test('impact preview preserves the draft-not-found response for noncanonical ver
   const { dependencyRoutes } = await import('../src/enterprise/deps.mjs')
   const meta = { query: async (sql, params) => {
     if (sql.includes('FROM apps a JOIN app_versions v')) return { rows: [{ app_id: user, version_id: workspaceA }] }
-    assert.deepEqual(params, [session, user])
+    assert.deepEqual(params, [session, user, null])
     return { rows: [{ app_id: user, version_id: workspaceB }] }
   } }
   const preview = dependencyRoutes({ meta })

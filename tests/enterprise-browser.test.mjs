@@ -63,10 +63,12 @@ test('syncing a mixed-format queue updates rows without rescanning the origin pe
     const queue = document.querySelector('#o-queue'), row = queue.firstElementChild
     const number = row.querySelector('code')
     const nativeKey = Storage.prototype.key
-    let scans = 0
+    const nativeRead = Storage.prototype.getItem
+    let scans = 0, reads = 0
+    Storage.prototype.getItem = function (key) { if (key.endsWith(':local-id-12')) reads++; return nativeRead.call(this, key) }
     Storage.prototype.key = function (i) { scans++; return nativeKey.call(this, i) }
     await document.querySelector('#o-sync').onclick()
-    return { scans, retained: row.isConnected && number.isConnected, count: queue.children.length,
+    return { scans, reads, retained: row.isConnected && number.isConnected, count: queue.children.length,
       synced: queue.querySelectorAll('span.已同步').length, pending: queue.querySelectorAll('span.待同步').length,
       reason: queue.querySelector('p')?.textContent, legacy: JSON.parse(localStorage.getItem('dopame-offline:user:work:enterprise-console:local-id-0')).status }
   })
@@ -78,6 +80,7 @@ test('syncing a mixed-format queue updates rows without rescanning the origin pe
   assert.equal(result.legacy, '已同步')
   assert.equal(result.count, 24)
   assert.ok(result.scans <= 3 * 26, 'storage keys visited: ' + result.scans)
+  assert.ok(result.reads <= 3, 'already attempted payload was loaded again: ' + result.reads)
   assert.ok(result.retained, 'existing card was replaced')
 })
 
@@ -155,7 +158,7 @@ test('a running sync picks up arrivals and keeps another window’s durable conf
   await page.waitForFunction(() => document.querySelectorAll('#o-queue span.已同步').length === 3)
 })
 
-test('a failed overlapping refresh does not discard a successful model update', options, async t => {
+for (const failure of ['unavailable', 'truncated JSON']) test('an overlapping ' + failure + ' response preserves a successful model update', options, async t => {
   let modelReads = 0, waitForOlder, finishOlder
   const olderRead = new Promise(resolve => { waitForOlder = resolve })
   const gate = new Promise(resolve => { finishOlder = resolve })
@@ -164,8 +167,9 @@ test('a failed overlapping refresh does not discard a successful model update', 
     if (path === '/models') {
       modelReads++
       if (modelReads === 2) { waitForOlder(); await gate }
-      else if (modelReads === 3) return { status: 503, json: { error: 'Try again' } }
-      return { json: { models: [{ id: 'model', name: modelReads === 1 ? 'Initial' : 'Published update', version: 1 }] } }
+      else if (modelReads === 3) return failure === 'unavailable' ? { status: 503, json: { error: 'Try again' } }
+        : { status: 200, contentType: 'application/json', body: '{' }
+      return { json: { models: [{ id: 'model', name: modelReads === 1 ? 'Initial' : modelReads >= 4 ? 'Next update' : 'Published update', version: 1 }] } }
     }
     if (path === '/deps/releases') return { json: { apps: [] } }
   })
@@ -175,6 +179,8 @@ test('a failed overlapping refresh does not discard a successful model update', 
   finally { finishOlder() }
   await older
   assert.match(await page.locator('#m-models h3').textContent(), /Published update/)
+  await page.evaluate(() => document.querySelector('[data-act=publish]').onclick())
+  assert.match(await page.locator('#m-models h3').textContent(), /Next update/)
 })
 
 test('legacy edits visible before their storage event determine the next purchase', options, async t => {

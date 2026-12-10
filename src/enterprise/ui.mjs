@@ -126,13 +126,14 @@ export function enterpriseScript() {
     try { return new Map((JSON.parse(raw) || []).map(item => [item.id, item])) }
     catch { return new Map() }
   }
-  function loadQueue(legacy) {
+  function loadQueue(legacy, attempted) {
     if (!state.user) return []
     const key = queueKey()
     const items = legacy ? new Map(legacy) : legacyQueue(localStorage.getItem(key))
     for (let index = 0; index < localStorage.length; index++) {
       const itemKey = localStorage.key(index)
       if (!itemKey?.startsWith(key + ':')) continue
+      if (attempted?.size && attempted.has(itemKey.slice(key.length + 1))) continue
       const item = parseQueueItem(itemKey, null)
       if (item?.id) items.set(item.id, item)
     }
@@ -176,22 +177,26 @@ export function enterpriseScript() {
     const refresh = ++modelRefresh
     const [data, releases] = await Promise.all([api('/models'), api('/deps/releases')])
     if (refresh < lastRenderedRefresh) return
-    lastRenderedRefresh = refresh
+    const models = data?.models, apps = releases?.apps
+    if (!Array.isArray(models) || !Array.isArray(apps)) throw new Error('模型或已发布应用列表读取失败，请重试')
     const list = $('m-models')
-    const previous = state.models
-    state.models = data.models
-    if (!state.models.length) { modelOptions = undefined; list.innerHTML = '<div class="empty">还没有发布任何模型。</div>'; return }
-    const options = releases.apps.map(a => '<option value="' + esc(a.app_id) + '">' + esc(a.app_name) + '</option>').join('')
-    if (modelOptions === options && previous.length === data.models.length && JSON.stringify(previous) === JSON.stringify(data.models)) {
-      // A binding writes to its own table. Refresh the controls' defaults just
-      // as a full render would, keeping the existing native select options.
+    const options = models.length ? apps.map(a => '<option value="' + esc(a.app_id) + '">' + esc(a.app_name) + '</option>').join('') : undefined
+    if (!models.length) {
+      list.innerHTML = '<div class="empty">还没有发布任何模型。</div>'
+    } else if (modelOptions === options && state.models.length === models.length && JSON.stringify(state.models) === JSON.stringify(models)) {
+      // Reset editing controls as a full render would, keeping their native choices.
       for (const select of list.querySelectorAll('select')) if (select.options.length && select.selectedIndex !== 0) select.selectedIndex = 0
       for (const input of list.querySelectorAll('input')) if (input.value !== input.defaultValue) input.value = input.defaultValue
       if (list.contains(document.activeElement)) document.activeElement.blur()
-      return
+    } else {
+      renderModelCards(list, models, options)
     }
+    state.models = models
     modelOptions = options
-    list.innerHTML = state.models.map(m => {
+    lastRenderedRefresh = refresh
+  }
+  function renderModelCards(list, models, options) {
+    list.innerHTML = models.map(m => {
       const fields = (m.fields || []).map(f => '<span class="tag">' + esc(f.name) + ' · ' + esc(f.type) + '</span>').join('')
       const filters = (m.filters || []).map(f => '<span class="tag">' + esc(f.label || f.column) + '</span>').join('')
       const metric = m.metric ? '<span class="tag published">指标 ' + esc(m.metric.name) + ' = ' + esc(m.metric.aggregate) + '(' + esc(m.metric.column) + ')' + (m.metric.unit ? ' ' + esc(m.metric.unit) : '') + '</span>' : ''
@@ -206,7 +211,7 @@ export function enterpriseScript() {
         '<button class="secondary" data-act="upgrade" data-id="' + m.id + '">升级绑定应用</button>' +
         '</div><div data-role="result" data-id="' + m.id + '"></div>')
     }).join('')
-    $('m-models').querySelectorAll('button[data-act]').forEach(button => button.onclick = async () => {
+    list.querySelectorAll('button[data-act]').forEach(button => button.onclick = async () => {
       const id = button.dataset.id, act = button.dataset.act
       try {
         if (act === 'draft') {
@@ -217,7 +222,7 @@ export function enterpriseScript() {
         if (act === 'publish') await api('/models/' + id + '/publish', {})
         if (act === 'upgrade') await api('/models/' + id + '/upgrade', {})
         if (act === 'bind') {
-          const select = $('m-models').querySelector('select[data-role="app"][data-id="' + id + '"]')
+          const select = list.querySelector('select[data-role="app"][data-id="' + id + '"]')
           if (!select || !select.value) { toast('先选择应用'); return }
           await api('/models/' + id + '/bind', { appId: select.value })
         }
@@ -298,7 +303,7 @@ export function enterpriseScript() {
         rescan = false
         const revision = queueRevision
         const legacyRaw = localStorage.getItem(scope), legacy = legacyQueue(legacyRaw)
-        for (const entry of loadQueue(legacy)) {
+        for (const entry of loadQueue(legacy, attempted)) {
           if (entry.status === '已同步' || attempted.has(entry.id)) continue
           // A different window can remove or confirm this row while we await the previous one.
           const stored = parseQueueItem(scope + ':' + entry.id, null)

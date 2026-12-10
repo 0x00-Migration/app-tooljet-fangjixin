@@ -3,14 +3,14 @@
 // lookups. Anything only visible inside a dynamic expression is 待核对.
 const pendingPattern = /\{\{[^}]*\}\}/
 
-// ToolJet returns lower-case UUIDs. Keep strict JavaScript matching for other
-// caller inputs, including draft IDs PostgreSQL cannot parse as UUIDs.
-function canonicalId(value) {
-  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
+// API version IDs are lower-case UUIDs. Other values cannot match the
+// original strict comparison. NULL gives the same empty result in SQL.
+function exactUuid(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value) ? value : null
 }
 
 async function publishedApps(pools, workspace, appId) {
-  const byId = canonicalId(appId)
+  const byId = appId !== undefined
   // ToolJet CE records a release in apps.current_version_id and can leave
   // app_versions.status as DRAFT. The pointer matches the published viewer.
   const result = await pools.meta.query(`
@@ -18,19 +18,19 @@ async function publishedApps(pools, workspace, appId) {
            COALESCE(v.app_name, a.name) AS app_name, v.published_at, a.slug
       FROM apps a JOIN app_versions v ON v.id=a.current_version_id AND v.app_id=a.id
      WHERE a.organization_id=$1${byId ? ' AND a.id=$2' : ''}
-     ORDER BY COALESCE(v.app_name, a.name), v.name`, byId ? [workspace, appId] : [workspace])
+     ORDER BY COALESCE(v.app_name, a.name), v.name`, byId ? [workspace, exactUuid(appId)] : [workspace])
   return result.rows
 }
 
 async function draftVersions(pools, workspace, appId, versionId) {
   if (!appId) return []
-  const byId = canonicalId(versionId)
+  const byId = versionId !== undefined
   const result = await pools.meta.query(`
     SELECT a.id AS app_id, v.id AS version_id, v.name AS version_name
       FROM app_versions v JOIN apps a ON a.id=v.app_id
      WHERE a.organization_id=$1 AND a.id=$2 AND v.id IS DISTINCT FROM a.current_version_id
        AND v.status IS DISTINCT FROM 'PUBLISHED' AND NOT v.is_stub${byId ? ' AND v.id=$3' : ''}
-     ORDER BY v.updated_at DESC`, byId ? [workspace, appId, versionId] : [workspace, appId])
+     ORDER BY v.updated_at DESC`, byId ? [workspace, appId, exactUuid(versionId)] : [workspace, appId])
   return result.rows
 }
 
