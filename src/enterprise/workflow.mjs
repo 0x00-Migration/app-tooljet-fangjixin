@@ -100,7 +100,7 @@ export function workflowRoutes(pools, ensurePurchaseTable) {
     if (path === '/workflow/requests' && method === 'GET') {
       const result = await pools.data.query(
         `SELECT * FROM dopame_ent.workflow_instances
-          WHERE organization_id=$1 AND (applicant_id=$2 OR approver_id=$2) ORDER BY created_at DESC LIMIT 100`,
+          WHERE organization_id=$1 AND (applicant_id=$2 OR approver_id=$2) ORDER BY created_at DESC, id DESC LIMIT 100`,
         [workspace, actor.userId])
       return { requests: await instanceViews(pools.data, workspace, result.rows) }
     }

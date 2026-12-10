@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS dopame_ent.offline_submissions (
   UNIQUE (organization_id, user_id, app_id, client_submission_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_workflow_instances_parties ON dopame_ent.workflow_instances (organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_instances_parties ON dopame_ent.workflow_instances (organization_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_approval_tasks_assignee ON dopame_ent.approval_tasks (organization_id, assignee_id, status);
 CREATE INDEX IF NOT EXISTS idx_approval_history_instance ON dopame_ent.approval_history (organization_id, instance_id, created_at, id);
 `
@@ -160,10 +160,24 @@ export async function bootstrapControl(pools) {
   // Idempotent forward migration for installations created before app_id was a
   // free-form identifier (a ToolJet app id or the console identifier).
   await pools.data.query(`ALTER TABLE dopame_ent.offline_submissions ALTER COLUMN app_id TYPE text USING app_id::text`)
-  await pools.meta.query(`
-    CREATE INDEX IF NOT EXISTS idx_apps_organization_id ON apps (organization_id);
-    CREATE INDEX IF NOT EXISTS idx_data_sources_org_version ON data_sources (organization_id, app_version_id);
-    CREATE INDEX IF NOT EXISTS idx_data_queries_app_version_id ON data_queries (app_version_id)`)
+  // The ToolJet editor can already be saving changes while this service starts.
+  // Each concurrent build must run in its own transaction. PostgreSQL leaves
+  // an invalid index behind if a build is interrupted during window shutdown.
+  const indexes = [
+    ['dopame_idx_apps_org', 'apps', 'organization_id'],
+    ['dopame_idx_sources_org_version', 'data_sources', 'organization_id, app_version_id'],
+    ['dopame_idx_queries_version', 'data_queries', 'app_version_id'],
+  ]
+  const { rows } = await pools.meta.query(`
+    SELECT c.relname AS name, t.relname AS table_name, i.indisvalid AS valid
+      FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+     WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY($1::name[])`, [indexes.map(([name]) => name)])
+  for (const [name, table, columns] of indexes) {
+    const found = rows.find(row => row.name === name && row.table_name === table)
+    if (found?.valid) continue
+    if (found) await pools.meta.query(`DROP INDEX CONCURRENTLY IF EXISTS public.${ident(name)}`)
+    await pools.meta.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${ident(name)} ON public.${ident(table)} (${columns})`)
+  }
 }
 
 // Create a genuine ToolJet Database table (the purchase requisition business

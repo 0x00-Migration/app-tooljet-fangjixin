@@ -8,7 +8,7 @@ import { canOpenRelease } from '../src/enterprise/service.mjs'
 import test from 'node:test'
 import { authorize, cookieValue, verifyToken } from '../src/enterprise/auth.mjs'
 import { enterpriseScript, enterpriseStyle, enterprisePage } from '../src/enterprise/ui.mjs'
-import { enterprisePools, ident } from '../src/enterprise/db.mjs'
+import { bootstrapControl, enterprisePools, ident } from '../src/enterprise/db.mjs'
 
 const secret = 'a'.repeat(64)
 const user = '11111111-1111-4111-8111-111111111111'
@@ -69,6 +69,24 @@ test('authorize rejects malformed session IDs before touching PostgreSQL', async
 test('SQL identifiers are quoted so workspace ids and table ids cannot inject SQL', () => {
   assert.equal(ident('workspace_123'), '"workspace_123"')
   assert.equal(ident('a"b'), '"a""b"')
+})
+
+test('metadata indexes are built concurrently and an interrupted build recovers on the next launch', async () => {
+  const calls = []
+  const meta = { query: async sql => {
+    calls.push(sql.trim().replace(/\s+/g, ' '))
+    return { rows: [
+      { name: 'dopame_idx_apps_org', table_name: 'apps', valid: true },
+      { name: 'dopame_idx_sources_org_version', table_name: 'data_sources', valid: false },
+    ] }
+  } }
+  await bootstrapControl({ data: { query: async () => ({ rows: [] }) }, meta })
+  assert.match(calls[0], /pg_index/)
+  assert.deepEqual(calls.slice(1), [
+    'DROP INDEX CONCURRENTLY IF EXISTS public."dopame_idx_sources_org_version"',
+    'CREATE INDEX CONCURRENTLY IF NOT EXISTS "dopame_idx_sources_org_version" ON public."data_sources" (organization_id, app_version_id)',
+    'CREATE INDEX CONCURRENTLY IF NOT EXISTS "dopame_idx_queries_version" ON public."data_queries" (app_version_id)',
+  ])
 })
 
 test('an existing provisioned purchase table is opened without running DDL or taking its provisioning lock', async () => {
@@ -216,13 +234,43 @@ test('the models tab becomes usable without fetching hidden tabs', async () => {
   assert.deepEqual(requests.sort(), Object.keys(replies).sort())
 })
 
+test('a tab load can fail and retry without losing the authenticated identity', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const nodes = new Map(), button = { dataset: { tab: 'models' }, classList: { toggle() {} } }
+  const get = id => {
+    if (!nodes.has(id)) nodes.set(id, { innerHTML: '', style: {}, querySelectorAll: () => [] })
+    return nodes.get(id)
+  }
+  let tables = 0
+  runInNewContext(enterpriseScript(), {
+    URLSearchParams, location: { search: '' }, window: { addEventListener() {} },
+    document: { getElementById: get, querySelectorAll: selector => selector === '#tabs button' ? [button] : [] },
+    localStorage: { length: 0, getItem: () => null }, setTimeout: () => 1, clearTimeout() {},
+    fetch: async url => {
+      if (url.endsWith('/tables') && ++tables === 1) return { ok: false, json: async () => ({ error: 'source unavailable' }) }
+      const data = url.endsWith('/session') ? { name: 'Ada', email: 'ada@example.test', roles: ['admin'], workspace: workspaceA }
+        : { tables: [{ id: user, table_name: 'orders' }], models: [], apps: [] }
+      return { ok: true, json: async () => data }
+    },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(get('toast').textContent, 'source unavailable')
+  button.onclick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(get('m-table').innerHTML, /orders/)
+  assert.equal(get('who').textContent, 'Ada · ada@example.test · admin')
+})
+
 test('workflow lists fetch ordered histories for all visible requests in one batch', async () => {
   const { workflowRoutes } = await import('../src/enterprise/workflow.mjs')
   let calls = 0
   const data = { query: async (sql, params) => {
     calls++
     assert.equal(params[0], workspaceA)
-    if (sql.includes('FROM dopame_ent.workflow_instances')) return { rows: [{ id: session }, { id: user }] }
+    if (sql.includes('FROM dopame_ent.workflow_instances')) {
+      assert.match(sql, /ORDER BY created_at DESC, id DESC LIMIT 100/i, 'a timestamp tie at the list boundary has a stable winner')
+      return { rows: [{ id: session }, { id: user }] }
+    }
     const all = [
       { instance_id: session, action: 'submitted' },
       { instance_id: session, action: 'approved' },

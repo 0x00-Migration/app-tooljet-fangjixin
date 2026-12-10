@@ -145,7 +145,7 @@ export function enterpriseScript() {
     $('o-save').disabled = false
     $('o-sync').disabled = false
     $('who').textContent = state.user.name + ' · ' + state.user.email + ' · ' + state.user.roles.join(',')
-    await loadTab(activeTab)
+    await loadTab(activeTab).catch(error => toast(error.message))
   }
 
   function loadTab(tab) {

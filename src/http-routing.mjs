@@ -1,6 +1,14 @@
 import { Agent, createServer, request } from 'node:http'
 import { connect } from 'node:net'
 
+// Some upstream ToolJet GETs change sessions. Only these enterprise reads can
+// safely be repeated if their pooled connection closes before a response.
+const pooledReads = new Set([
+  '', '/', '/app.js', '/app.css', '/health', '/api/session', '/api/models', '/api/models/tables',
+  '/api/approvers', '/api/workflow/todos', '/api/workflow/requests', '/api/offline/queue',
+  '/api/deps/apps', '/api/deps/assets', '/api/deps/invalid', '/api/deps/overview', '/api/deps/releases', '/api/deps/snapshots',
+].map(path => '/dopame-ent' + path))
+
 function endToEndHeaders(headers) {
   const result = { ...headers }
   const named = String(headers.connection || '').toLowerCase().split(',')
@@ -16,20 +24,29 @@ export function routeRequests(route) {
   const agents = new Map()
   const server = createServer((req, res) => {
     const socketPath = route(req.url)
-    if (!agents.has(socketPath)) agents.set(socketPath, new Agent({ keepAlive: true, maxFreeSockets: 8 }))
-    const upstream = request({
-      socketPath, path: req.url, method: req.method,
-      headers: endToEndHeaders(req.headers), agent: agents.get(socketPath),
-    }, response => {
+    const pooled = (req.method === 'GET' || req.method === 'HEAD') &&
+      !req.headers['transfer-encoding'] && Number(req.headers['content-length'] || 0) === 0 &&
+      pooledReads.has(req.url.split('?', 1)[0])
+    if (pooled && !agents.has(socketPath)) agents.set(socketPath, new Agent({ keepAlive: true, maxFreeSockets: 8 }))
+    const options = { socketPath, path: req.url, method: req.method, headers: endToEndHeaders(req.headers) }
+    const open = agent => request({ ...options, agent }, response => {
       res.writeHead(response.statusCode, endToEndHeaders(response.headers))
       response.on('error', () => res.destroy())
       response.pipe(res)
     })
-    upstream.on('error', () => {
+    function unavailable() {
       if (res.destroyed) return
       if (res.headersSent) return res.destroy()
       res.writeHead(503, { 'Retry-After': '2', 'Content-Type': 'text/plain; charset=utf-8' })
       res.end('ToolJet 服务正在重新连接。')
+    }
+    let upstream = open(pooled ? agents.get(socketPath) : false)
+    upstream.once('error', error => {
+      if (!pooled || !upstream.reusedSocket || error.code !== 'ECONNRESET' || res.destroyed || res.headersSent) return unavailable()
+      // The peer can retire an idle connection just as the agent assigns it.
+      upstream = open(false)
+      upstream.once('error', unavailable)
+      upstream.end()
     })
     req.on('error', () => upstream.destroy())
     res.on('close', () => { if (!res.writableFinished) upstream.destroy() })
