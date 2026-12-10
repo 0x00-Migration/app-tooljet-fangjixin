@@ -165,3 +165,7 @@ Data Table 的 `Message` 列会显示表单写入的记录。
 | `release-app`、`open-published` | 发布指定版本并核对生效的版本，再在新 ToolJet 窗口打开当前发布版。新窗口仍在启动时，返回实例 ID 和 `starting`。 |
 
 在总管面板可以说「在我的工作区找到 My App，在它的可编辑草稿里添加留言表单和数据表格，新建内置表 `team_messages` 并连接它们。发布这个版本，在另一个窗口打开。」需要核对数据时，请总管按返回的表 ID 和行 ID 读回填写的消息。首次注册使用界面。动作遵循当前账号的工作区权限和 Dopame 的审批。 [动作声明](acde.config.jsonc) · [平台选手指南](https://0x00.community/zh-CN/events/star-hunter/guide/)
+
+## AI 工具
+
+开发过程中使用了 OpenAI Codex，协助适配 Dopame OS、优化数据库查询并核对测试和构建结果。
